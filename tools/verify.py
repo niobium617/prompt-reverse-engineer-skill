@@ -42,7 +42,7 @@ FIXTURES = REPO / "tools" / "fixtures"
 TMP = REPO / "tools" / ".tmp_verify"
 
 PLATFORMS_DIR = REPO / "creative-platforms"
-PLATFORM_IDS = ("comfyui", "runway", "libtv")
+PLATFORM_IDS = ("comfyui", "runway", "libtv", "updream")
 PLATFORM_FILES = ("platform_rules.md", "capability_map.json", "prompt_mapping.md",
                   "workflow_mapping.json", "sources.md")
 CONFIDENCE_TAGS = ("verified", "unverified", "manual")
@@ -1129,7 +1129,7 @@ def main():
                 (PLATFORMS_DIR / pid / "workflow_mapping.json").read_text(encoding="utf-8"))
             assert isinstance(mapping.get("category_aliases"), dict), \
                 f"{pid} workflow_mapping 缺 category_aliases"
-        return True, "IR 规范/SKILL/README 同步；ComfyUI 能力已 verified；三平台别名表齐全"
+        return True, "IR 规范/SKILL/README 同步；ComfyUI 能力已 verified；四平台别名表齐全"
 
     def uncertainty_leak():
         base = json.loads(
@@ -2465,7 +2465,7 @@ def main():
             for banned in ("可运行", "保证运行"):
                 assert banned not in text, f"{pid} 出现「{banned}」表述"
             assert "需人工确认" in text, f"{pid} 缺少「需人工确认」降级/置信度说明"
-        return True, "三平台五件套齐全；schema/置信度/官方来源闸门通过"
+        return True, "四平台五件套齐全；schema/置信度/官方来源闸门通过"
 
     def platform_registry_gate():
         platform = json.loads(
@@ -2496,7 +2496,7 @@ def main():
             (REPO / "config" / name).read_text(encoding="utf-8")
             for name in ("platform_registry.json", "capability_registry.json"))
         assert "可运行" not in combined and str(REPO.resolve()) not in combined
-        return True, "3 平台过闸门进入注册表；L1-L3；均声明不支持生成/L4；无绝对路径"
+        return True, "4 平台过闸门进入注册表；L1-L3；均声明不支持生成/L4；无绝对路径"
 
     def platform_materialization():
         target = TMP / "install_platforms"
@@ -2535,7 +2535,7 @@ def main():
         for pid in PLATFORM_IDS:
             entry = f"prompt-reverse-engineer/platforms/{pid}/capability_map.json"
             assert entry in names, f"豆包包缺 {entry}"
-        return True, "junction/copy/豆包包均物化 platforms/，三平台资料可读且幂等"
+        return True, "junction/copy/豆包包均物化 platforms/，四平台资料可读且幂等"
 
     def ir_docs():
         spec = (SKILL / "references" / "ir_spec.md").read_text(encoding="utf-8")
@@ -2761,13 +2761,13 @@ def main():
                 assert len(data["semantic"]["criteria"]) >= 3, \
                     f"{case.name} 语义标准少于 3 条"
         assert counts == {"image": 3, "video": 3, "shot_reuse": 3,
-                          "workflow": 2, "platform": 2}, \
+                          "workflow": 2, "platform": 3}, \
             f"基准用例数量错误：{counts}"
         rc, out, err = run([PYTHON, REPO / "tools" / "benchmarks.py",
                             "--schema-only"])
         assert rc == 0, f"基准契约校验失败：{decode(out)}{decode(err)}"
-        assert "13 例" in decode(out), f"契约输出未报告 13 例：{decode(out)}"
-        return True, ("13 例基准契约合法（图片 3/视频 3/镜头复用 3/工作流 2/平台 2），"
+        assert "14 例" in decode(out), f"契约输出未报告 14 例：{decode(out)}"
+        return True, ("14 例基准契约合法（图片 3/视频 3/镜头复用 3/工作流 2/平台 3），"
                       "均含金标与语义标准")
 
     def optimize_branch():
@@ -2832,8 +2832,8 @@ def main():
         rc, out, err = run([PYTHON, REPO / "tools" / "benchmarks.py", "--check"])
         text = decode(out) + decode(err)
         assert rc == 0, f"基准结构层失败：{text[:800]}"
-        assert "结构层通过 13 / 13" in text, f"结构层未全部通过：{text[-500:]}"
-        assert text.count("[PASS]") == 13, "结构层 PASS 数不是 13"
+        assert "结构层通过 14 / 14" in text, f"结构层未全部通过：{text[-500:]}"
+        assert text.count("[PASS]") == 14, "结构层 PASS 数不是 14"
         assert "[MANUAL]" in text, "未提示语义层需人工评分"
         rc, out, err = run([PYTHON, REPO / "tools" / "benchmarks.py",
                             "--suite", "image", "--check"])
@@ -2843,7 +2843,7 @@ def main():
                             "--suite", "shot_reuse", "--check"])
         assert rc == 0 and decode(out).count("[PASS]") == 3, \
             "镜头复用套件结构层未通过 3 例"
-        return True, ("13 例结构层全部通过；语义层标记为人工评分；"
+        return True, ("14 例结构层全部通过；语义层标记为人工评分；"
                       "图片 3 例与镜头复用 3 例套件通过")
 
     checks = [
