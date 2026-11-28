@@ -1435,3 +1435,80 @@ $ python tools/benchmarks.py --check
 ### 脱敏
 
 本文不含密钥、账号与绝对用户路径；验证输出只含仓库内中性 fixtures 与哈希前缀。
+
+## 2026-11-28 UPDream 平台适配（v3.5.0）
+
+### 摘要
+
+新增第 4 个 `verified` 创作平台 UPDream（哔哩哔哩），能力等级 L2。按其「项目 → 无限画布 → 节点 → 连线」模型登记五件套，把统一 Prompt 映射到文本/图片/视频/音频节点与生成参数；官方 CLI 只作人工参考，不调用、不安装、不读取 API Key，不生成项目或画布文件。
+
+### 背景（基线）
+
+- 版本 `3.4.0`，83 项断言，13 例基准（平台 2），注册表 3 平台（ComfyUI / Runway / LibTV）。
+- UPDream 官方此前未进入适配层；网页为 SPA，WebFetch 受限，本次改读官方 CLI 教程、官方 CLI Agent Skill（0.2.0）与公开技能广场 API。
+- 方案见 [`docs/2026-11-28-updream平台适配方案.md`](2026-11-28-updream平台适配方案.md)。
+
+### 变更清单
+
+| 对象 | 旧值 | 新值 |
+|---|---|---|
+| `creative-platforms/updream/` | 不存在 | 五件套：`platform_rules.md` / `capability_map.json` / `prompt_mapping.md` / `workflow_mapping.json` / `sources.md` |
+| `capability_map` 能力等级 | — | `L2`；五模态 image/video/text/audio/music；模型只登记官方示例键 `gpt-image-2`、`b-pro` 与动态目录边界 |
+| `tools/verify.py` `PLATFORM_IDS` | 3 平台 | 增加 `updream`；平台文案改「四平台 / 4 平台」 |
+| `tools/verify.py` 基准计数 | 13 例 / 平台 2 | 14 例 / 平台 3；结构层 13/13 → 14/14，`PASS` 计数 14 |
+| `benchmarks/platform/` | 2 例 | 新增 `platform-comfy-to-updream.json` + `.gold.md` |
+| `config/*.json` | 模型 16 / 平台 3 | 模型 16 / 平台 4（确定性重生成） |
+| `VERSION` / codex `plugin.json` | `3.4.0` | `3.5.0`；清单描述与关键词加入 UPDream |
+| README / SKILL / creative-platforms README / benchmarks README / RELEASE / todo | 三平台、13 例 | 四平台、14 例（平台 3） |
+| 豆包三产物 | 无 UPDream | `install.py --platform doubao` 重新生成，包内 `platforms/updream/` 可读 |
+
+断言总数保持 83：不新增专项断言，用现有平台层/基准层覆盖第 4 个平台。
+
+### 生效方式
+
+- 源码目录直接生效，无服务、无系统配置改动。
+- 安装态运行 `python tools/install.py` 时，四平台资料随 `platforms/` 物化；豆包平台需重新上传 `platform-adapters/doubao/prompt-reverse-engineer.zip`。
+- 官方 CLI 未被调用；用户如需 CLI，需自行安装并按官方教程配置 `sk-` Key，与本 Skill 无关。
+
+### 验证（真实输出）
+
+```text
+$ python tools/gen_registry.py
+已生成 3 份注册表：模型 16 / 平台 4
+
+$ python tools/gen_registry.py --check
+注册表一致：3 份，模型 16 / 平台 4
+
+$ python tools/benchmarks.py --check
+[PASS] platform-comfy-to-updream（结构层）
+...
+结构层通过 14 / 14；语义层需人工/Agent 评分
+
+$ python tools/verify.py
+[PASS] 一致性/VERSION 与清单 — VERSION=3.5.0 与 codex plugin.json 一致
+[PASS] 基准层/用例契约 — 14 例基准契约合法（图片 3/视频 3/镜头复用 3/工作流 2/平台 3），均含金标与语义标准
+[PASS] 基准层/结构层断言 — 14 例结构层全部通过；语义层标记为人工评分；图片 3 例与镜头复用 3 例套件通过
+[PASS] 平台层/五件套与能力声明 — 四平台五件套齐全；schema/置信度/官方来源闸门通过
+[PASS] 平台层/注册表闸门 — 4 平台过闸门进入注册表；L1-L3；均声明不支持生成/L4；无绝对路径
+[PASS] 安装层/平台资料物化 — junction/copy/豆包包均物化 platforms/，四平台资料可读且幂等
+== 验证汇总 ==
+通过 83 / 83
+全部通过 ✔
+```
+
+UPDream 基准结构层与 LibTV 同构：11 节点、`compatible 1 / degraded 7 / incompatible 3`、总体 `incompatible`、`file_transfer degraded`、`importable_output false`、手工步骤 10、依赖 3、边界 4、问题 0。
+
+### 偏差
+
+- 网页端 Agent / 3D 预演 / 智能剪辑未取得官方功能文档，标 `unverified`，不写入映射。
+- 全量模型目录需账号鉴权，本次只登记官方示例键并声明以 `model list` / `model get` 为准。
+- 前端出现过的 `cli.updream.ai` 本次返回 502；以官方 CLI 文档默认 `https://www.updream.cn/api` 为准，差异记入 `sources.md`。
+- 未打包 UPDream 原生 Skill（`.upskill` 上传规范未核验），留作后续。
+
+### 回滚
+
+`git revert` 本次提交；或手动删除 `creative-platforms/updream/` 与 `benchmarks/platform/platform-comfy-to-updream.*`，从 `PLATFORM_IDS` 移除 `updream`，基准计数恢复 13/平台 2，`VERSION` 与 codex 清单回 `3.4.0`，重跑 `gen_registry.py` 与 `install.py --platform doubao`。无数据迁移。
+
+### 脱敏
+
+本文不含 API Key、账号、积分、请求日志与绝对用户路径；来源仅列官方公开 URL 与中性文件名。

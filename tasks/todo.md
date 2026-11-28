@@ -138,6 +138,12 @@
   - [x] 新增 `prompt_optimize_baseline.txt` 与 `optimize_example`（input.md/output.md），`gen_examples.py` 支持 optimize 作业
   - [x] `verify.py` 新增 1 项（诊断/模态判定/重编对比/安全/幂等），共 74 项
   - [x] README / DEVLOG / VERSION / plugin.json / 豆包产物同步（3.2.0）
+- [x] 庚：UPDream 平台适配（v3.5.0）
+  - [x] 深度调研：官网、CLI 教程、官方 CLI Agent Skill（0.2.0）、技能广场公开目录/详情 API；未核验项单列
+  - [x] 方案：`docs/2026-11-28-updream平台适配方案.md`；定级 L2，CLI 只作人工参考、不调用
+  - [x] `creative-platforms/updream/` 五件套：项目/画布/节点、五类生成参数、连线参考语义、来源与降级
+  - [x] `verify.py` 纳入第 4 平台；新增 `platform-comfy-to-updream` 基准；14 例 / 平台 3；断言仍 83
+  - [x] README / SKILL / creative-platforms README / benchmarks README / RELEASE / VERSION / plugin.json / 豆包产物同步
 - [ ] 戊（可选）：WAV 音频信号、专业软件 L1 说明
 
 ## 镜头逆向复用升级（待评审）

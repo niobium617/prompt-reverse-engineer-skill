@@ -1,6 +1,6 @@
 # 创作平台适配层（creative-platforms）
 
-本目录回答「**这个效果在某个创作软件里怎么搭 / 怎么映射**」，例如 ComfyUI、Runway、LibTV。
+本目录回答「**这个效果在某个创作软件里怎么搭 / 怎么映射**」，例如 ComfyUI、Runway、LibTV、UPDream。
 它是**资料与映射规则**，不是安装外壳，也不含任何可执行工作流。
 
 ## 1. 与 `platform-adapters/` 的区别
@@ -26,7 +26,8 @@ creative-platforms/
 │   ├── workflow_mapping.json     # 统一节点 → 平台节点/功能映射（v1 只登记已知项）
 │   └── sources.md                # 官方资料索引与核验日期
 ├── runway/                       # 同上五件套
-└── libtv/                        # 同上五件套
+├── libtv/                        # 同上五件套
+└── updream/                      # 同上五件套
 ```
 
 ## 3. 首批平台与状态
@@ -36,6 +37,7 @@ creative-platforms/
 | ComfyUI | `comfyui` | `verified` | L2 | 官方 Workflow JSON / API 格式文档已核验；节点类名以本机 `/object_info` 为准 |
 | Runway | `runway` | `verified` | L1 | 官方 Workflows 页面已核验；无公开的工作流文件格式，参数级映射需人工确认 |
 | LibTV | `libtv` | `verified` | L1 | 官网、插件页、AI 视频落地页已核验；节点图/API 细节未公开，按人工流程降级 |
+| UPDream | `updream` | `verified` | L2 | 官网、CLI 教程、官方 CLI Skill、技能广场公开 API 已核验；网页字段名与项目文件格式未公开，CLI 只作人工参考、不调用 |
 
 `status` 语义：
 

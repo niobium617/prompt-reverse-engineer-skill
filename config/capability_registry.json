@@ -303,6 +303,26 @@
         "L3_workflow_generation",
         "L4_automation"
       ]
+    },
+    {
+      "capability_level": "L2",
+      "degrade": [
+        "模型参数未知：只给官方 CLI 已列出的通用字段，具体可选值以 model get 为准",
+        "网页界面字段名未公开：给生成参数与人工填写说明，不声称能自动填入",
+        "CLI/API Key 不可用或未开通灰度：按网页画布人工流程给步骤，不承诺自动执行",
+        "生成失败/积分不足/版本门禁：提示 UPGRADE_REQUIRED、INSUFFICIENT_CREDIT 等官方错误码，交由用户在网页处理",
+        "安装态找不到 platforms/：只输出通用 Prompt，并说明未加载平台资料"
+      ],
+      "id": "updream",
+      "last_verified": "2026-11-28",
+      "supported": [
+        "L1_prompt",
+        "L2_config"
+      ],
+      "unsupported": [
+        "L3_workflow_generation",
+        "L4_automation"
+      ]
     }
   ],
   "schema_version": "1.0"

@@ -105,7 +105,7 @@
 - **工作流只读解析（3.0.0 起）**：`analyze_workflow.py workflow.json -o wf.json` 解析 ComfyUI API/UI JSON（节点/连线/模型/LoRA/ControlNet/自定义节点/参数/缺失依赖），悬空连线或成环退出码 4；`prompt_compiler.py workflow --report wf.json --target runway --format md` 输出跨平台兼容性报告与手工重建步骤。报告固定 `importable_output: false`，不生成、不导入、不导出工作流，不调用平台 API。
 - **三注册表**（生成物，勿手改）：`config/model_registry.json`、`config/platform_registry.json`、`config/capability_registry.json`，由 `tools/gen_registry.py` 从模板与 `creative-platforms/*/capability_map.json` 确定性生成，`--check` 逐字节复现。
 - **能力等级**：L1 Prompt 适配、L2 配置适配（本 Skill 提供）；L3 工作流适配仅只读解析；L4 自动化执行明确不做，注册表统一声明 `supported_by_skill: false`。
-- **创作平台骨架**（2.6.0 起）：`creative-platforms/` 维护 ComfyUI / Runway / LibTV 三平台五件套（平台规则、能力声明、Prompt 映射、节点映射、官方来源）；只有通过来源闸门的 `verified` 平台进入 `platform_registry.json`，安装时物化到技能实例的 `platforms/`。说明见 [`creative-platforms/README.md`](creative-platforms/README.md)。
+- **创作平台骨架**（2.6.0 起）：`creative-platforms/` 维护 ComfyUI / Runway / LibTV / UPDream 四平台五件套（平台规则、能力声明、Prompt 映射、节点映射、官方来源）；只有通过来源闸门的 `verified` 平台进入 `platform_registry.json`，安装时物化到技能实例的 `platforms/`。说明见 [`creative-platforms/README.md`](creative-platforms/README.md)。
 
 ---
 
@@ -349,7 +349,7 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py optimize \
 │   └── assets/
 │       ├── templates/                 # 17 个 JSON 模板（16 模型渲染 + 1 评分报告，新模型=新文件，自动注册）
 │       └── examples/                  # 四模态示例（输入媒体+金标输出，含 story_example / muse_image_example / seedance_example / shot_reverse_example / optimize_example）
-├── benchmarks/                        # 离线基准（13 例：图片3/视频3/镜头复用3/工作流2/平台2）
+├── benchmarks/                        # 离线基准（14 例：图片3/视频3/镜头复用3/工作流2/平台3）
 │   ├── README.md                      # 结构层自动校验 vs 语义层人工评分
 │   ├── rubric.md                      # 语义层五维 0–2 分 rubric
 │   └── image|video|workflow|platform/ # 每例 JSON + gold.md（输入/金标/rubric）
@@ -372,6 +372,7 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py optimize \
 │   ├── 2026-11-15-实拍镜头反推方案.md  # 镜头信号 / 镜头卡 / shots 逐镜渲染（已实施）
 │   ├── 2026-11-18-v3.1.0-发布说明.md  # v3.1.0 发布说明（四模型 + 离线基准）
 │   ├── 2026-11-19-镜头逆向复用升级方案.md # 复用计划 / 关键帧时间轴 / 变体延续（待评审）
+│   ├── 2026-11-28-updream平台适配方案.md # UPDream 调研 / L2 映射 / 验收与回滚（已实施）
 │   ├── DEVLOG.md                      # 阶段开发记录（改动/验证/回滚）
 │   └── RELEASE.md                     # 发布检查表（版本源/tag/Release）
 ├── tasks/
@@ -433,7 +434,7 @@ python tools/benchmarks.py --suite image --check
 | 单元层 | 四脚本跑示例输入：退出码/信封/关键字段 + 幂等（两次运行逐字节一致）；analyze_scenes 剧本→场次标记、散文→候选块+时间地点提示 |
 | 契约层 | 编译渲染（总分=加权和、建议 1-2 条）+ 越狱样例阻断（退出码 5）+ `--sanitize` 替换放行；`ir validate` 旧 JSON 直接通过 + 合法 IR 通过 + 6 类 IR 错误（版本/缺 nodes/缺 sha256/绝对路径/置信度/嵌套深度）退出码 4 |
 | 负向层 | 缺字段（退出码 4 报字段名）/ 未知模型 / 坏文件 / 重复评分维度 / 重复与跳号 scene_no / 参考图缺角色或多角色 / uncertainty 缺置信度标签 / 场景缺字段（报场景号）/ 场景黑名单；工作流悬空连线、成环、UI 断链、坏 JSON → 退出码 4；IR 重复节点 ID / 环 / 端点错误 → 退出码 4 |
-| 工作流层 | ComfyUI API 样例 11 节点/15 连线/3 模型/1 素材，UI 样例 10/10/2 自定义+1 未知警告；输出幂等且仅文件名；`ir validate` 通过；comfyui 原生 11/11 兼容；runway / libtv 各 1 兼容 + 7 降级 + 3 不兼容，附 10 步手工重建；未知目标退出 1；报告无绝对路径且 `importable_output: false`；draft 平台不给 compatible |
+| 工作流层 | ComfyUI API 样例 11 节点/15 连线/3 模型/1 素材，UI 样例 10/10/2 自定义+1 未知警告；输出幂等且仅文件名；`ir validate` 通过；comfyui 原生 11/11 兼容；runway / libtv / updream 各 1 兼容 + 7 降级 + 3 不兼容，附 10 步手工重建；未知目标退出 1；报告无绝对路径且 `importable_output: false`；draft 平台不给 compatible |
 | 安装层 | junction 创建与幂等、config.toml 标记块仅一次（Windows）；copy 模式安装/幂等/`--force`（全平台）；无 `tomllib` 的 Python 3.10 降级告警并退出 0 |
 | 豆包兼容 | YAML frontmatter 校验 + zip 内文件齐全 + 包内编译器独立运行成功 |
 | DeepSeek 模型 | 别名（`deepseek`/`ds`/`deepseek-flash`/`deepseek-1017`）解析一致 + 三模态渲染含模型名/思考档/推理段 + 不混入默认集合 |
@@ -441,9 +442,9 @@ python tools/benchmarks.py --suite image --check
 | 任务模式 | GPT Image 五用途、Muse 八用途、Seedance 六任务模式互斥渲染（`--kind` / `task_type` 映射）；编辑顺序 Change→Scope→Preserve→Do not change；参考图逐行带编号；Muse / Seedance 模板与其他模型独立（本模型用途齐全、无串用）；Anchor/多轮/文字版式结构正确；首帧 / 首尾帧 / 全模态参考互斥、`素材N` 角色与编号校验；嵌套对象/编号缺失重复/未知 task_type/冲突→退出码 4，无模型支持→退出码 1 |
 | 镜头反推 | 图片脚本输出 EXIF/景深/黑边镜头信号且带置信度；视频脚本输出首/中/末关键帧、逐抽样点变化曲线、镜头内变化峰值帧（距边界不足一个抽样间隔不加密）与运镜轴、逐镜色彩及黑边；`shots` 三镜 × 四视频模型独立 Prompt、分镜表、逐镜评分与审查清单齐全；单张图片默认 × 六图片模型（MJ `/imagine` 参数行、SD 正负向、FLUX 无负向、GPT/Muse/Nano 规格书），EXIF 焦段与景别进全部 Prompt，单帧无视频时长句式；`--dims` 人工评分与 `--format md` 排版；10 类镜头卡错误（编号/枚举/时长/运镜轴/锚点/证据标签）→退出码 4，图片多镜→退出码 4，无 `shot_style`→退出码 1，黑名单→退出码 5 且 `--sanitize` 放行；声明 `reuse_mode` 时输出四栏复用计划、九项审查清单与镜头卡扩展字段，复用模式必填缺失→退出码 4，Delta/Preserve 冲突→警告不覆盖，未声明时旧输出逐字节不变 |
 | 优化层 | 弱结构图片 Prompt → 模态/模型判定、缺失构图/摄影参数/模糊词诊断；视频镜头编号+时长 → 视频模态与 Sora 2 默认；`--analysis` 重编 → 字段覆盖与六维评分提升（C→A）；黑名单退出码 5、`--sanitize` 放行；两次运行逐字节一致 |
-| 基准层 | 13 例基准契约合法（图片 3 / 视频 3 / 镜头复用 3 / 工作流 2 / 平台 2），每例含输入、结构层断言、`gold.md` 与至少 3 条语义标准；`benchmarks.py --check` 结构层 13/13 通过，语义层只标记人工评分不自动打分；图片套件 3 例与镜头复用套件 3 例单独通过 |
-| 一致性 | `VERSION` 与 codex 清单版本一致；清单描述含十六模型与 DeepSeek/可灵/海螺/Vidu/即梦；豆包脚本文案与 `scripts/*.py` 同步；豆包三产物两次生成哈希一致；README 依赖声明与脚本导入一致；README 断言数与实际一致；四模态 + Muse / Seedance / 镜头反推 / Prompt 优化示例可由 `gen_examples.py` 逐字节复现；8 个参考图角色在 references 中齐全；unknown 项进正文会提示而不改变总分；三注册表可由 `gen_registry.py --check` 逐字节复现（16 模型、无绝对路径）；L3 仅只读 / L4 不支持、全部模型声明 L1 且不支持 L4、平台过来源闸门；IR 文档覆盖 11 模块且 SKILL/README 同步；工作流规范/能力声明/三平台别名表同步 |
-| 平台层 | 三平台五件套齐全；`capability_map.json` schema、置信度标记、官方来源闸门（`official` + 已读 `verified`）通过；`workflow_mapping.json` 节点状态合法；无「可运行 / 保证运行」表述；注册表 3 平台均为 L1-L3 且 `supported_by_skill: false`；junction / copy / 豆包包均物化 `platforms/` 且幂等 |
+| 基准层 | 14 例基准契约合法（图片 3 / 视频 3 / 镜头复用 3 / 工作流 2 / 平台 3），每例含输入、结构层断言、`gold.md` 与至少 3 条语义标准；`benchmarks.py --check` 结构层 14/14 通过，语义层只标记人工评分不自动打分；图片套件 3 例与镜头复用套件 3 例单独通过 |
+| 一致性 | `VERSION` 与 codex 清单版本一致；清单描述含十六模型与 DeepSeek/可灵/海螺/Vidu/即梦；豆包脚本文案与 `scripts/*.py` 同步；豆包三产物两次生成哈希一致；README 依赖声明与脚本导入一致；README 断言数与实际一致；四模态 + Muse / Seedance / 镜头反推 / Prompt 优化示例可由 `gen_examples.py` 逐字节复现；8 个参考图角色在 references 中齐全；unknown 项进正文会提示而不改变总分；三注册表可由 `gen_registry.py --check` 逐字节复现（16 模型、无绝对路径）；L3 仅只读 / L4 不支持、全部模型声明 L1 且不支持 L4、平台过来源闸门；IR 文档覆盖 11 模块且 SKILL/README 同步；工作流规范/能力声明/四平台别名表同步 |
+| 平台层 | 四平台五件套齐全；`capability_map.json` schema、置信度标记、官方来源闸门（`official` + 已读 `verified`）通过；`workflow_mapping.json` 节点状态合法；无「可运行 / 保证运行」表述；注册表 4 平台均为 L1-L3 且 `supported_by_skill: false`；junction / copy / 豆包包均物化 `platforms/` 且幂等 |
 | 安全加固 | 全角、词内/词间零宽、大小写西里尔同形字 5 类绕过仍阻断；纯注入措辞（`act as if`/`ignore all prior rules`）只进 `injection_flags` 不阻断；`validate-templates` 全量通过且 5 类坏模板均报错；私网/回环/凭据/非 http URL 被拒，四脚本退出码 3 |
 | 四场景 | ① 营销文案→GPT Prompt（角色/风格/结构约束）② 赛博朋克图→MJ Prompt（`/imagine`+`--no`+风格迁移）③ 10 秒视频→分镜 Prompt（镜头数=分镜段落数）④ 剧本→逐场景 Prompt（每场景 MJ/SD/Sora 2 齐全 + 逐场景评分） |
 

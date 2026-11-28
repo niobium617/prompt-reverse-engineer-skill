@@ -8,14 +8,14 @@
 - [ ] `VERSION` 递增（语义化版本；当前值见 `VERSION`）
 - [ ] `plugin.json` 的 `version` 同步
 - [ ] `python tools/verify.py` 全绿（当前 83 项，无网络、无 API）
-- [ ] `python tools/benchmarks.py --check` 结构层 13 / 13 通过，语义层输出 `[MANUAL]`（当前 13 例）
+- [ ] `python tools/benchmarks.py --check` 结构层 14 / 14 通过，语义层输出 `[MANUAL]`（当前 14 例）
 - [ ] `python tools/benchmarks.py --suite image --check` 单套件可独立执行
 - [ ] `python tools/gen_examples.py --check` 四模态 + Muse / Seedance / 镜头反推 / 镜头复用 / Prompt 优化示例逐字节一致
-- [ ] `python tools/gen_registry.py --check` 三份注册表逐字节一致（模型 16 / 平台 3）
+- [ ] `python tools/gen_registry.py --check` 三份注册表逐字节一致（模型 16 / 平台 4）
 - [ ] `python tools/install.py --platform doubao` 重新生成豆包三产物（含 `platforms/`），`git diff` 仅出现预期变更
 - [ ] README 的断言数与 `verify.py` 实际条数一致（`一致性/README 断言数` 断言）
 - [ ] README 的模型清单、仓库描述均为十六模型（含 Muse Image、Seedance、即梦、Kling / Hailuo / Vidu 独立模板）
-- [ ] `creative-platforms/` 三平台五件套齐全，`verified` 平台均有已读官方来源（`平台层/五件套与能力声明` 断言）
+- [ ] `creative-platforms/` 四平台五件套齐全，`verified` 平台均有已读官方来源（`平台层/五件套与能力声明` 断言）
 - [ ] Muse 模板与 GPT Image 模板保持相互独立（`muse_image.json` 不并入 `gpt_image.json`）
 - [ ] Seedance 模板与 Sora / Runway / Veo 模板保持相互独立（`seedance.json` 不并入其他视频模板）
 - [ ] `docs/DEVLOG.md` 补发布条目（摘要/变更/验证/回滚/脱敏）
@@ -49,6 +49,7 @@ gh release create vX.Y.Z --target main \
 
 | 版本 | 日期 | 要点 |
 |---|---|---|
+| v3.5.0 | 2026-11-28 | 新增 UPDream（哔哩哔哩）创作平台 L2 适配：项目/画布节点/生成参数五件套、官方 CLI 只作人工参考不调用、网页字段与项目文件格式标未核验；基准新增 `platform-comfy-to-updream`，共 14 例（平台 3）；注册表 4 平台；83 项断言 |
 | v3.4.0 | 2026-11-21 | 阶段 C：连续性资料 `character_profile` / `scene_profile` / `style_profile`（只进 `profile_notes` 与审查参考，不进 Prompt 正文）；变体说明与延续七项对齐；变体基准 `shot-variant`；83 项断言、13 例基准 |
 | v3.3.0 | 2026-11-21 | 阶段 A+B：镜头复用计划（`reuse_mode` 五模式、四栏 `manifest`、复用模式必填校验、审查清单 6→9、冲突只警告、旧输出逐字节不变）；`analyze_video.py` 变化曲线、变化帧加密（`shot_NN_change_M.jpg`）、边界保护与 `--max-keyframes`；81 项断言、12 例基准 |
 | v3.2.0 | 2026-11-18 | 阶段己：新增 Prompt 优化分支。`prompt_compiler.py optimize` 对已有 Prompt 做确定性诊断（模态/模型语法、三模态字段体检、模糊/重复/冲突/参数写法）、问题清单与启发式评分；`--analysis` 按原意重编并输出字段覆盖与前后评分对比；黑名单退出 5、`--sanitize` 仅诊断；新增 `prompt_optimize_rules.md`、2.7 契约、`optimize_example`；74 项断言 |

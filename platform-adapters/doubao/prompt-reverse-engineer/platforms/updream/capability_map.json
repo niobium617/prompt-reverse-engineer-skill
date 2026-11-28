@@ -1,0 +1,188 @@
+{
+  "platform": "updream",
+  "display_name": "UPDream（哔哩哔哩）",
+  "status": "verified",
+  "version_verified": "2026-11-28",
+  "capability_level": "L2",
+  "modalities": [
+    "image",
+    "video",
+    "text",
+    "audio",
+    "music"
+  ],
+  "workflow_formats": [],
+  "import_export": {
+    "import": "unknown",
+    "export": "unknown"
+  },
+  "api": {
+    "local": false,
+    "cloud": "cli"
+  },
+  "automation": {
+    "platform_level": "L4",
+    "supported_by_skill": false
+  },
+  "models": [
+    {
+      "name": "gpt-image-2",
+      "confidence": "verified",
+      "note": "官方 CLI 教程与 SKILL.md 的图片生成示例模型键；可选值以 model get 为准"
+    },
+    {
+      "name": "b-pro",
+      "confidence": "verified",
+      "note": "官方 CLI SKILL.md 的 model get 示例键；具体能力与参数以账号内 model list/model get 为准"
+    },
+    {
+      "name": "服务端模型目录（model list）",
+      "confidence": "manual",
+      "note": "模型清单随账号、会员等级与服务端更新，本文件不硬编码全量；不可用项以账号内返回为准"
+    }
+  ],
+  "features": [
+    {
+      "name": "项目与无限画布",
+      "confidence": "verified",
+      "note": "官方 CLI 有 project 与 canvas inspect；项目是生成的归属单位，画布承载节点与连线"
+    },
+    {
+      "name": "画布节点（image/video/text/audio/group）",
+      "confidence": "verified",
+      "note": "官方 CLI SKILL.md：node create --type；group 节点带 child_node_ids；CLI 第一期不支持分组编辑"
+    },
+    {
+      "name": "节点连线与参考素材注入",
+      "confidence": "verified",
+      "note": "connection list/add/remove/update；--reference false 保留连线但不把上游素材注入下游"
+    },
+    {
+      "name": "图片生成",
+      "confidence": "verified",
+      "note": "generate image；参数 ratio/image_resolution/image_quality/num_images/reference_images；未传参数按模型默认值补齐"
+    },
+    {
+      "name": "视频生成",
+      "confidence": "verified",
+      "note": "generate video；参数 duration/resolution/aspect_ratio/generate_type/image（首帧）/last_image/ref_images"
+    },
+    {
+      "name": "文本生成",
+      "confidence": "verified",
+      "note": "generate text；写入 text 节点或仅返回任务结果"
+    },
+    {
+      "name": "语音生成（TTS）",
+      "confidence": "verified",
+      "note": "generate audio；--prompt 为合成文本，另有 voice_id/speed"
+    },
+    {
+      "name": "音乐生成",
+      "confidence": "verified",
+      "note": "generate music；参数 lyrics/is_instrumental；结果写回 audio 节点"
+    },
+    {
+      "name": "任务查询与等待",
+      "confidence": "verified",
+      "note": "task get / task wait；只读轮询，不取消任务；--wait 超时后任务仍在运行"
+    },
+    {
+      "name": "素材上传下载与分片",
+      "confidence": "verified",
+      "note": "asset upload/download/list/get；图片≤20MB，视频>50MB 走分片；下载默认上限 2GiB"
+    },
+    {
+      "name": "官方 CLI（updream-cli）与稳定 JSON",
+      "confidence": "verified",
+      "note": "0.2.0 TypeScript 版；schema updream.cli/v1；面向 Codex/Claude Code 等 Agent；本 Skill 不调用"
+    },
+    {
+      "name": "API Key 鉴权（灰度）",
+      "confidence": "verified",
+      "note": "sk- 开头；设置→API 密钥；每账号最多 10 个；本 Skill 不读取、不保存、不代配"
+    },
+    {
+      "name": "公开技能广场（只读目录）",
+      "confidence": "verified",
+      "note": "公开 API 读取 180 个技能；含剧本转分镜、分镜光影、图片提示词反推等；本 Skill 不执行平台技能"
+    },
+    {
+      "name": "网页端 Agent / 3D 预演 / 智能剪辑",
+      "confidence": "unverified",
+      "note": "第三方教程与前端资源提及；本次未取得官方功能文档，不作为映射依据"
+    },
+    {
+      "name": "网页端高级编辑（局部重绘/扩图/超分）与分组编辑",
+      "confidence": "verified",
+      "note": "官方 CLI SKILL.md 明确 CLI 第一期不支持，需到网页操作；网页参数未公开"
+    }
+  ],
+  "incompatible": [
+    "由本 Skill 执行 updream CLI 或调用 UPDream API（L4 不做）",
+    "由本 Skill 读取/保存 API Key、登录账号、查询积分或发起扣积分生成",
+    "由本 Skill 安装 CLI、桌面插件或改写本机配置",
+    "项目/画布/工作流文件的导入导出（官方未公开格式）",
+    "画布分组编辑、局部重绘/扩图/超分、素材历史版本下载（CLI 第一期不支持）",
+    "按 ComfyUI 节点/端口/权重逐项等价迁移（UPDream 以节点 + 生成参数为单位）"
+  ],
+  "degrade": [
+    "模型参数未知：只给官方 CLI 已列出的通用字段，具体可选值以 model get 为准",
+    "网页界面字段名未公开：给生成参数与人工填写说明，不声称能自动填入",
+    "CLI/API Key 不可用或未开通灰度：按网页画布人工流程给步骤，不承诺自动执行",
+    "生成失败/积分不足/版本门禁：提示 UPGRADE_REQUIRED、INSUFFICIENT_CREDIT 等官方错误码，交由用户在网页处理",
+    "安装态找不到 platforms/：只输出通用 Prompt，并说明未加载平台资料"
+  ],
+  "dependencies": {
+    "runtime": "cloud",
+    "version": "updream-cli 0.2.0（2026-11-28 核验）；网页端随服务端更新",
+    "notes": [
+      "依赖 UPDream 账号与积分；本 Skill 不登录、不授权、不读取账号数据",
+      "官方 CLI 需用户自行安装并配置 API Key；本 Skill 不代为安装或调用",
+      "模型清单与参数由服务端动态返回；本文件只登记官方示例键与动态目录边界",
+      "官方 CLI 文档默认 base_url 为 https://www.updream.cn/api；前端设置页出现过的 cli.updream.ai 域名本次未验证"
+    ]
+  },
+  "sources": [
+    {
+      "title": "UPDream 官网首页（哔哩哔哩自研 AI 视频创作产品）",
+      "url": "https://www.updream.cn/",
+      "accessed": "2026-11-28",
+      "official": true,
+      "verified": true,
+      "note": "读取到 meta description：哔哩哔哩自研、面向 B 站 UP 主、轻量化；页面主体为 SPA，功能细节以 CLI 文档与公开 API 为准"
+    },
+    {
+      "title": "Updream CLI 使用教程（TypeScript 0.2.0）",
+      "url": "https://www.bilibili.com/aka/cli/",
+      "accessed": "2026-11-28",
+      "official": true,
+      "verified": true,
+      "note": "读取到安装、API Key、命令一览、生成参数、Codex/Claude Code 接入、错误码与常见问题"
+    },
+    {
+      "title": "Updream CLI 官方 Agent Skill（updream-cli/SKILL.md，0.2.0）",
+      "url": "https://boss.hdslb.com/updream/cli/0.2.0/updream-cli-skill.zip",
+      "accessed": "2026-11-28",
+      "official": true,
+      "verified": true,
+      "note": "下载 zip 并读取 SKILL.md：节点类型、连线语义、生成参数、幂等键、错误码与「第一期不支持」"
+    },
+    {
+      "title": "UPDream 技能广场公开目录 API",
+      "url": "https://www.updream.cn/api/skills/community",
+      "accessed": "2026-11-28",
+      "official": true,
+      "verified": true,
+      "note": "只读 JSON：total=180、page_size=50；读取技能名称与简介；不执行平台技能"
+    },
+    {
+      "title": "UPDream 技能详情公开 API（示例）",
+      "url": "https://www.updream.cn/api/skills/community/script-planning-optimizer-i2",
+      "accessed": "2026-11-28",
+      "official": true,
+      "verified": true,
+      "note": "读取到技能详情与 plugin_summary.manifest_status=valid；仅用于了解平台技能形态，不代表本 Skill 集成"
+    }
+  ]
+}
