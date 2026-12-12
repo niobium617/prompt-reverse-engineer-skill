@@ -6,7 +6,7 @@
   - claude / cursor / deepseek：在 ~/.claude/skills / ~/.cursor/skills / ~/.dsh/skills
     下建立 junction（默认）或复制（--mode copy），指向技能本体
     prompt-reverse-engineer-skill/
-  - codex：物化 platform-adapters/codex 插件内 skills junction，并向 ~/.codex/config.toml
+  - codex：复制 platform-adapters/codex 插件内技能，并向 ~/.codex/config.toml
     追加本地 marketplace 注册块（幂等，标记注释包裹）
   - doubao：确定性生成扁平化指令文本 platform-adapters/doubao/doubao_instruction.md
     （豆包不支持目录安装，需在「设置→技能中心→新建Skill」粘贴该文件内容）
@@ -257,43 +257,18 @@ def install_dir_platform(platform, mode, target_root, dry_run, force, actions):
 
 
 def install_codex(mode, target_root, dry_run, force, actions):
-    """codex：物化插件内 skills junction + config.toml 注册 marketplace。"""
+    """Codex 缓存会跳过目录联接，插件必须携带实体文件。"""
     root = agent_roots(target_root)["codex"]
     plugin_skills = CODEX_PLUGIN / "skills"
-    # 1) 物化 skills（junction 指向技能本体；copy 模式则复制）
-    if mode == "junction":
-        if is_junction(plugin_skills):
-            target = junction_target(plugin_skills)
-            if target and Path(target).resolve() == SKILL_SRC.resolve():
-                actions.append(("skip", "codex", f"{plugin_skills} 已指向同源，跳过"))
-            else:
-                actions.append(("rebuild", "codex", "skills junction 指向异源，重建"))
-                if not dry_run:
-                    remove_link(plugin_skills)
-                make_junction(plugin_skills, SKILL_SRC, dry_run, actions)
-                actions.append(("ok", "codex", f"junction {plugin_skills} -> {SKILL_SRC}"))
-        elif plugin_skills.exists():
-            if not dry_run and not any(plugin_skills.iterdir()):
-                os.rmdir(str(plugin_skills))  # 空目录（如上次失败的残留），移除后建 junction
-                if make_junction(plugin_skills, SKILL_SRC, dry_run, actions):
-                    actions.append(("ok", "codex", f"junction {plugin_skills} -> {SKILL_SRC}"))
-            else:
-                actions.append(("skip", "codex", f"{plugin_skills} 已存在（非 junction）"))
-        else:
-            # 注意：junction 目标路径本身不能预先创建，mklink 直接建链接
-            if make_junction(plugin_skills, SKILL_SRC, dry_run, actions):
-                actions.append(("ok", "codex", f"junction {plugin_skills} -> {SKILL_SRC}"))
-            else:
-                actions.append(("error", "codex", "junction 创建失败，请改用 --mode copy"))
+    if is_junction(plugin_skills) and not force:
+        actions.append(("error", "codex", "旧版 skills 联接需要 --platform codex --force 重建为实体副本"))
+        return
+    if plugin_skills.exists() and not force:
+        actions.append(("skip", "codex", "沿用已有副本，更新请加 --force"))
     else:
-        if plugin_skills.exists():
-            if force:
-                if not dry_run:
-                    clear_dir(plugin_skills)
-            else:
-                actions.append(("skip", "codex", f"{plugin_skills} 已存在，跳过"))
-                return
         if not dry_run:
+            if plugin_skills.exists() or is_junction(plugin_skills):
+                clear_dir(plugin_skills)
             shutil.copytree(str(SKILL_SRC), str(plugin_skills),
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "platforms"))
         actions.append(("ok", "codex", f"copytree {SKILL_SRC} -> {plugin_skills}"))
@@ -301,10 +276,10 @@ def install_codex(mode, target_root, dry_run, force, actions):
 
     # 2) config.toml 注册
     config_path = root / "config.toml"
-    if not config_path.exists():
+    if not root.is_dir():
         actions.append(("skip", "codex", f"{config_path} 不存在（未安装 Codex），仅物化插件目录"))
         return
-    text = config_path.read_text(encoding="utf-8")
+    text = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
     if MARKER_BEGIN in text:
         actions.append(("skip", "codex", "config.toml 已含注册块，跳过"))
         return
@@ -497,7 +472,7 @@ def main():
         sys.exit(2)
 
     actions = []
-    if args.mode == "junction" and set(platforms) & {"claude", "cursor", "codex", "deepseek"}:
+    if args.mode == "junction" and set(platforms) & {"claude", "cursor", "deepseek"}:
         ensure_platform_link(args.dry_run, actions)
     for platform in platforms:
         if platform in ("claude", "cursor", "deepseek"):

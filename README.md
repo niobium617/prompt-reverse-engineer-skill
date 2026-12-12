@@ -136,7 +136,18 @@ python tools/install.py
 - **DeepSeek Harness** → 安装到 `~/.dsh/skills/prompt-reverse-engineer`（格式与 Claude Code 的 SKILL.md bundle 兼容，无需改写；宿主模型 `deepseek-flash` = V4.1 Flash，1M 上下文 + 原生视觉输入）
 - **豆包（桌面版）** → 直接上传 `platform-adapters/doubao/prompt-reverse-engineer.zip`（内含标准 SKILL.md + scripts + references + assets + platforms）
 
-Windows 默认使用 **junction 联接**安装（技能目录只放联接点，实体留在仓库内，更新仓库即自动生效，无需管理员权限）；可用 `--mode copy` 切换为物理复制。
+**Codex 首次安装**（本地 CLI 支持 plugin add 时）。先确保用户目录下已有 .codex 文件夹。仅安装 Codex 时执行以下命令。已运行上方全平台安装的用户从第三行开始。
+
+```powershell
+python tools/install.py --platform codex --dry-run
+python tools/install.py --platform codex
+codex plugin add prompt-reverse-engineer@aps-local
+codex plugin list
+```
+
+确认显示 installed, enabled 后重开会话。Codex 缓存会跳过目录联接，因此安装器为它单独复制技能和平台资料。旧版联接或更新副本时，先备份本地改动，第二行加 --force 后重新添加插件。参见[雨夜咖啡离线验证](docs/2026-12-13-雨夜咖啡.md)。
+
+其他目录型 Agent 在 Windows 默认使用 **junction 联接**安装（技能目录只放联接点，实体留在仓库内，更新仓库即自动生效，无需管理员权限）；可用 `--mode copy` 切换为物理复制。
 
 安装时会把 `creative-platforms/` 物化到技能实例的 `platforms/`：junction 模式在技能本体下建 `platforms -> creative-platforms` 子链接，copy 模式与豆包包物理复制该目录。源目录缺失或链接创建失败时只告警，安装态**降级为仅通用 Prompt**。各平台细节见 [`platform-adapters/README.md`](platform-adapters/README.md)。
 

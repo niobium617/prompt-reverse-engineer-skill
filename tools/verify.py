@@ -355,7 +355,12 @@ def main():
         assert dsh_link.exists(), "deepseek (~/.dsh/skills) junction 未创建"
         plugin_skills = (REPO / "platform-adapters" / "codex" /
                          "prompt-reverse-engineer" / "skills")
-        assert plugin_skills.exists(), "codex 插件 skills 未物化"
+        assert (plugin_skills / "SKILL.md").is_file()
+        assert (plugin_skills / "platforms/libtv/workflow_mapping.json").is_file()
+        assert plugin_skills.resolve() == plugin_skills.absolute(), "Codex 缓存会跳过联接"
+        manifest = plugin_skills.parents[1] / ".agents/plugins/marketplace.json"
+        entry = json.loads(manifest.read_text(encoding="utf-8"))["plugins"][0]
+        assert (plugin_skills.parents[1] / entry["source"]["path"]).resolve() == plugin_skills.parent.resolve()
         config = target / ".codex" / "config.toml"
         assert config.exists(), "codex config.toml 未创建"
         assert config.read_text(encoding="utf-8").count("# >>> prompt-reverse-engineer >>>") == 1
