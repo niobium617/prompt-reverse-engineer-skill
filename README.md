@@ -252,6 +252,20 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py compile   --anal
 
 Seedance 模板（`assets/templates/seedance.json`）与 Sora / Runway / Veo 模板**相互独立**，共用视频分镜与 `video_references` 底层契约；Seedance 模型更新只改自己的文件。六种模式、素材角色、参数边界与审查清单见 `references/seedance_rules.md`、`references/model_mappings.md` 5.4 节。
 
+### 整片时间轴与返修核对（3.6）
+
+同一份视频镜头卡换 Seedance 或 Kling 时，直接复用原卡。需要一条完整视频时使用 `shots --timeline`，不传模型则同时输出这两款。只把 Markdown 的「整片提示词」对应代码块或 JSON 的 `timeline.prompts[].text` 送入生成入口。后面的逐镜稿供审查和单镜返修。若无脚本环境，按各镜秒数累加时间段，只写一次整片时长、画幅与风格，保留运镜与转场，省略空字段。
+
+总秒数必须与镜头秒数之和相等。各镜的动作节奏沿用镜内时间。保留明确的转场，不自行补硬切。遇到不支持的模型组合时分别运行普通逐镜命令。检查 `filter` 和注入标记，确认平台入口的时长、画幅、素材与切点控制。`unsupported: null` 表示尚未核实。省略字段数按镜号和字段计，编译自动处理量不能换算成人工工时。
+
+局部返修时先保留原卡，复制后仅修改失败镜头。将盲评失败镜号写为 `{"failed_shots":[2]}`，再运行 `prompt_compiler.py diff --before 原卡.json --after 返修.json --feedback 反馈.json`。两版须同模态、镜号对应且数量一致。程序按字段计数，数组按一个字段计。全局变化、越界或漏改均返回 4，先复核报告。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
+
+在仓库根目录离线复现[雨夜咖啡排练](docs/2026-12-13-雨夜咖啡.md)，示例卡为合成数据。查看[两款模型的整片输出](docs/rain-coffee/timeline-v3.6.md)。
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py shots --analysis docs/rain-coffee/draft.json --timeline --format md
+```
+
 **逐镜反推（实拍素材，`shots` 子命令）**：给了实拍视频/照片并要求「反推镜头提示词 / 复刻这个运镜 / 拆成分镜」时，走镜头反推分支。视频脚本额外输出首/中/末关键帧、逐抽样点变化曲线、镜头内变化峰值帧（边界保护 + `--max-keyframes` 整片上限）、运镜轴（Z 推拉 / X 水平摇移 / Y 升降 / R 旋转）、逐镜主色与黑边信号，图片脚本额外输出 EXIF 焦段/光圈/快门/ISO、景深与黑边推断；Agent 逐帧复核后按 `references/shot_reverse_rules.md` 填镜头卡（景别 / 机位 / 运镜 / 时长 / 画面动作 / 环境 / 光影 / 色彩 / 锚点 / 声音 / 衔接 / 转场 / 证据），再由编译器逐镜、逐模型独立渲染：
 
 ```bash
@@ -394,7 +408,7 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py optimize \
     ├── gen_examples.py                # 从 fixtures 重新生成全部示例（四模态 + 专项 + Prompt 优化，确定性）
     ├── gen_registry.py                # 从模板与 creative-platforms 生成三份注册表（确定性，--check）
     ├── benchmarks.py                  # 基准执行器（结构层自动校验，语义层只标记人工）
-    ├── verify.py                      # 离线端到端验证（83 项断言）
+    ├── verify.py                      # 离线端到端验证（87 项断言）
     └── fixtures/                      # 金标语义分析 JSON（契约测试/字段范例）
 ```
 
@@ -438,7 +452,7 @@ python tools/benchmarks.py --check
 python tools/benchmarks.py --suite image --check
 ```
 
-83 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
+87 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
 
 | 层 | 覆盖 |
 |---|---|

@@ -103,6 +103,12 @@ def main():
         lf = data["local_features"]
         assert data["schema_version"] == "1.0" and data["modality"] == "text"
         assert lf["language"] == "CJK"
+        sample = (EXAMPLES / "text_example/input.md").read_text(encoding="utf-8")
+        for sep in ("\n", "\r\n"):
+            variant = TMP / "whitespace.md"
+            variant.write_bytes(("    " + sample.replace("\n", sep)).encode())
+            check_data = stdout_json(*run([PYTHON, SCRIPTS / "analyze_text.py", variant]))
+            assert check_data["local_features"]["language"] == "CJK"
         assert lf["stats"]["paragraph_count"] >= 3
         assert lf["style_signals"]["top_keywords"], "关键词列表为空"
         rc2, out2, _ = run([PYTHON, SCRIPTS / "analyze_text.py",
@@ -334,17 +340,28 @@ def main():
         return True, f"退出码 {rc}"
 
     # ---------------- 4. 安装层 ----------------
+    def install_fixture(target):
+        """隔离安装输出，避免使用工作区里已有的 Codex 联接或缓存。"""
+        root = target / "fixture"
+        (root / "tools").mkdir(parents=True)
+        shutil.copy2(REPO / "tools/install.py", root / "tools/install.py")
+        shutil.copytree(SKILL, root / SKILL.name,
+                        ignore=shutil.ignore_patterns("platforms", "__pycache__", "*.pyc"))
+        shutil.copytree(PLATFORMS_DIR, root / "creative-platforms")
+        codex = Path("platform-adapters/codex")
+        shutil.copytree(REPO / codex, root / codex, ignore=shutil.ignore_patterns("skills"))
+        return root
+
     def install_smoke():
         if os.name != "nt":
             return True, "跳过（junction 冒烟仅适用于 Windows，其他平台请用 --mode copy）"
         target = TMP / "install_target"
         shutil.rmtree(str(target), ignore_errors=True)
-        # 模拟已安装的 Agent 根目录（真实 Codex 必有 config.toml）
+        fixture = install_fixture(target)
         (target / ".claude").mkdir(parents=True, exist_ok=True)
         (target / ".codex").mkdir(parents=True, exist_ok=True)
-        (target / ".codex" / "config.toml").write_text("", encoding="utf-8")
         (target / ".dsh").mkdir(parents=True, exist_ok=True)
-        rc, out, err = run([PYTHON, REPO / "tools" / "install.py",
+        rc, out, err = run([PYTHON, fixture / "tools" / "install.py",
                             "--target-root", target, "--platform", "claude,codex,doubao,deepseek"])
         assert rc == 0, f"首次安装退出码 {rc}，stderr: {decode(err)[:300]}"
         text = decode(out)
@@ -353,7 +370,7 @@ def main():
         assert skills_link.exists(), "claude skills junction 未创建"
         dsh_link = target / ".dsh" / "skills" / "prompt-reverse-engineer"
         assert dsh_link.exists(), "deepseek (~/.dsh/skills) junction 未创建"
-        plugin_skills = (REPO / "platform-adapters" / "codex" /
+        plugin_skills = (fixture / "platform-adapters" / "codex" /
                          "prompt-reverse-engineer" / "skills")
         assert (plugin_skills / "SKILL.md").is_file()
         assert (plugin_skills / "platforms/libtv/workflow_mapping.json").is_file()
@@ -364,10 +381,10 @@ def main():
         config = target / ".codex" / "config.toml"
         assert config.exists(), "codex config.toml 未创建"
         assert config.read_text(encoding="utf-8").count("# >>> prompt-reverse-engineer >>>") == 1
-        doubao = REPO / "platform-adapters" / "doubao" / "doubao_instruction.md"
+        doubao = fixture / "platform-adapters" / "doubao" / "doubao_instruction.md"
         assert doubao.exists() and "Prompt 逆向工程" in doubao.read_text(encoding="utf-8")
         # 幂等：第二次运行应全部 SKIP，标记块仍只有一次
-        rc2, out2, _ = run([PYTHON, REPO / "tools" / "install.py",
+        rc2, out2, _ = run([PYTHON, fixture / "tools" / "install.py",
                             "--target-root", target, "--platform", "claude,codex,doubao,deepseek"])
         assert rc2 == 0, f"二次安装退出码 {rc2}"
         text2 = decode(out2)
@@ -2596,7 +2613,7 @@ def main():
         (target / ".codex").mkdir(parents=True)
         config = target / ".codex" / "config.toml"
         config.write_text("", encoding="utf-8")
-        install_py = REPO / "tools" / "install.py"
+        install_py = install_fixture(target) / "tools" / "install.py"
         probe = TMP / "no_tomllib_probe.py"
         probe.write_text(
             "import runpy, sys\n"
@@ -2851,7 +2868,82 @@ def main():
         return True, ("14 例结构层全部通过；语义层标记为人工评分；"
                       "图片 3 例与镜头复用 3 例套件通过")
 
+    coffee = REPO / "docs/rain-coffee/draft.json"
+    compiler = [PYTHON, SCRIPTS / "prompt_compiler.py"]
+
+    def coffee_case(name, mutate):
+        data = json.loads(coffee.read_text(encoding="utf-8"))
+        mutate(data["semantic_analysis"])
+        path = TMP / ("coffee_" + name + ".json")
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def timeline_compile():
+        cmd = compiler + ["shots", "--analysis", coffee, "--timeline"]
+        data = stdout_json(*run(cmd))
+        timeline = data["timeline"]
+        assert [s["range"] for s in timeline["segments"]] == ["0–5 秒", "5–10 秒", "10–15 秒"]
+        assert [p["model"] for p in timeline["prompts"]] == ["seedance", "kling"]
+        for p in timeline["prompts"]:
+            assert p["text"].count("生成一条 15 秒") == 1 and "生成 5 秒" not in p["text"]
+            assert p["text"].count("木桌深色纹路交叉点") == 1
+            assert len(p["deduplicated_fields"]) == 3 and p["omitted_count"] == 12
+            assert "【镜头】焦段" not in p["text"] and "【首帧】" not in p["text"]
+            assert all(row["card"]["subject_action"] in p["text"] for row in data["shots"])
+            single = stdout_json(*run(cmd + ["--models", p["model"]]))
+            assert single["timeline"]["prompts"] == [p]
+        rc, out, err = run(cmd + ["--format", "md"])
+        assert rc == 0 and decode(out).count("生成一条 15 秒") == 2
+        return True, "双模型时间轴、独立编译一致、Markdown 与空字段"
+
+    def timeline_bounds():
+        def decimal_case(s):
+            s["total_duration"] = 0.6
+            for shot, seconds in zip(s["shots"], (0.1, 0.2, 0.3)):
+                shot["duration_s"] = seconds
+            s["shots"][0]["focus"] = "杯沿"
+        cmd = compiler + ["shots", "--timeline", "--analysis"]
+        data = stdout_json(*run(cmd + [coffee_case("decimal", decimal_case)]))
+        assert data["timeline"]["segments"][2]["range"] == "0.3–0.6 秒"
+        assert "【镜头】焦点 杯沿" in data["shots"][0]["prompts"][1]["text"]
+        for total in (15.1, "NaN", "Infinity", True):
+            path = coffee_case("bad", lambda s: s.update(total_duration=total))
+            assert run(cmd + [path])[0] == 4
+        assert run(cmd + [coffee, "--models", "veo"])[0] == 1
+        assert run(cmd + [FIXTURES / "semantic_shot_reverse_image.json"])[0] == 1
+        return True, "小数秒、部分焦点、非法时长与不支持的组合"
+
+    def timeline_filter():
+        path = coffee_case("filter", lambda s: s.update(
+            sound_plan="rm -rf /", character_profile=["审查专用标记"]))
+        cmd = compiler + ["shots", "--analysis", path, "--timeline"]
+        assert run(cmd)[0] == 5
+        data = stdout_json(*run(cmd + ["--sanitize"]))
+        for p in data["timeline"]["prompts"]:
+            assert p["filter"]["blocked"] and "[已过滤]" in p["text"]
+            assert "审查专用标记" not in p["text"]
+        return True, "整片专属字段过滤、净化与资料隔离"
+
+    def shot_diff():
+        after = coffee_case("repair", lambda s: s["shots"][1].update(focus="杯沿"))
+        cmd = compiler + ["diff", "--before", coffee, "--after", after]
+        result = stdout_json(*run(cmd))
+        assert result["changed_field_count"] == 1 and result["unchanged_cards"] == [1, 3]
+        feedback = TMP / "feedback.json"
+        for ids, expected in [([2], 0), ([1], 4), ([2, 2], 4), ([4], 4), ([True], 4)]:
+            feedback.write_text(json.dumps({"failed_shots": ids}), encoding="utf-8")
+            rc, out, err = run(cmd + ["--feedback", feedback])
+            assert rc == expected
+            if ids == [1] and type(ids[0]) is int:
+                report = json.loads(out)
+                assert report["pending"] == [1] and report["outside_scope"] == [2]
+        return True, "局部修改、越界、漏改、重复和无效反馈"
+
     checks = [
+        ("整片/双模型", timeline_compile),
+        ("整片/边界", timeline_bounds),
+        ("整片/过滤", timeline_filter),
+        ("整片/返修范围", shot_diff),
         ("单元层/analyze_text", unit_text),
         ("单元层/analyze_image", unit_image),
         ("单元层/analyze_video", unit_video),

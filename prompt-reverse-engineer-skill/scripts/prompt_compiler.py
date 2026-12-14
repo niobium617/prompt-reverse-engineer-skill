@@ -26,6 +26,8 @@ TASK_KINDS 映射到用途（kind）；compile/all 也可用 --kind 显式选择
         4 契约错误(缺字段/坏评分/嵌套对象/类型不符/编号冲突) / 5 安全阻断
 """
 import argparse
+import math
+from decimal import Decimal
 import hashlib
 import json
 import re
@@ -463,7 +465,7 @@ def resolve_kind(semantic, cli_kind, where="semantic_analysis"):
 
 def load_analysis(path):
     data = load_json(path, "分析文件")
-    if "semantic_analysis" not in data:
+    if not isinstance(data, dict) or "semantic_analysis" not in data:
         die("分析文件缺少 semantic_analysis 字段（字段规范见 prompt_framework.md）", 4)
     if "modality" not in data or data["modality"] not in ("text", "image", "video", "story"):
         die("分析文件缺少有效 modality 字段（text/image/video/story）", 4)
@@ -3138,15 +3140,18 @@ def validate_shots(semantic, modality, where="semantic_analysis"):
     if _has_value(semantic, "total_duration"):
         try:
             total_value = float(total)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             err(f"total_duration 必须是秒数，当前：{total!r}")
-        if total_value <= 0:
+        if isinstance(total, bool) or not math.isfinite(total_value) or total_value <= 0:
             err(f"total_duration 必须大于 0，当前：{total!r}")
         durations = [card.get("duration_s") for card in shots
                      if isinstance(card, dict)]
         numeric = all(isinstance(d, (int, float)) and not isinstance(d, bool)
                       for d in durations)
-        shot_total = sum(float(d) for d in durations) if numeric else total_value
+        try:
+            shot_total = sum(float(d) for d in durations) if numeric else total_value
+        except OverflowError:
+            err("duration_s 超出有限秒数范围")
         if abs(shot_total - total_value) > 0.5:
             err(f"各镜头 duration_s 之和为 {shot_total:g} 秒，"
                 f"与 total_duration {total_value:g} 秒不一致（容差 0.5 秒）")
@@ -3192,7 +3197,7 @@ def validate_shots(semantic, modality, where="semantic_analysis"):
         duration = card.get("duration_s")
         if isinstance(duration, bool) or not isinstance(duration, (int, float)):
             err(f"镜头 {no}：duration_s 必须是秒数")
-        if duration <= 0:
+        if not math.isfinite(duration) or duration <= 0:
             err(f"镜头 {no}：duration_s 必须大于 0")
         anchors = card.get("anchors") or []
         if len(anchors) > 5:
@@ -3249,7 +3254,19 @@ def render_shot_part(template_str, template, card, program):
         else:
             value = ""
         context[field] = format_field(field, value) if value != "" else ""
-    return clean_rendered(template_str.format(**context), drop_empty_label_lines=True)
+    # 在填值前处理模板行，避免误删用户正文中的括号或标点。
+    lines = []
+    for line in template_str.splitlines():
+        if line.startswith("【"):
+            fields = FIELD_RE.findall(line)
+            if fields and not any(context[k] for k in fields):
+                continue
+            if line == "【镜头】焦段 {lens}；焦点 {focus}":
+                line = "【镜头】" + "；".join(
+                    label + " {" + k + "}" for label, k in
+                    (("焦段", "lens"), ("焦点", "focus")) if context[k])
+        lines.append(line)
+    return clean_rendered("\n".join(lines).format(**context), drop_empty_label_lines=True)
 
 
 def render_shot_prompt(template, card, program):
@@ -3469,6 +3486,123 @@ def load_shot_dims(path, shot_numbers):
     return dims_map, notes_map
 
 
+TIMELINE_MODELS = ("seedance", "kling")
+
+
+def build_timeline(program, cards, models, registry):
+    """从同一份卡渲染整片。按十进制累加，避免拼接单镜生成指令。"""
+    segments = []
+    start = Decimal(0)
+    for card in cards:
+        end = start + Decimal(str(card["duration_s"]))
+        segments.append({"shot_no": card["shot_no"], "start_s": float(start),
+                         "end_s": float(end), "range": f"{start:f}–{end:f} 秒"})
+        start = end
+    if start != Decimal(str(program["total_duration"]).strip()):
+        die("--timeline 要求各镜时长之和严格等于 total_duration，请先校正时间轴", 4)
+    common = [f"生成一条 {start:f} 秒视频，画幅 {program['aspect_ratio']}，"
+              f"风格为{program['style']}。按以下时间轴依次呈现 {len(cards)} 个镜头。"]
+    for key, label in (("color_script", "色彩"), ("sound_plan", "声音"),
+                       ("continuity_notes", "连续性")):
+        if key in program:
+            common.append(f"{label}：{program[key]}")
+    outputs = []
+    for model in models:
+        template = registry[model]
+        style = template["shot_style"]
+        parts = list(common)
+        omitted = []
+        # 公共内容在整片开头保留一次，单镜差异原样保留。
+        shared = {"continuity": program.get("continuity_notes"),
+                  "sound": program.get("sound_plan")}
+        deduplicated = []
+        for segment, card in zip(segments, cards):
+            heading = segment["range"]
+            if model == "kling":
+                heading += (f" 【镜头 {card['shot_no']}】{card['shot_size']}，"
+                            f"{card['camera_angle']}，运镜 {card['camera_move']}。")
+            parts.append("\n" + heading)
+            for name in ("shot", "shot_suffix"):
+                pattern = style.get(name, "")
+                for key in sorted(set(FIELD_RE.findall(pattern))):
+                    if not any(_has_value(src, key) for src in
+                               (card, program, template.get("default_params", {}))):
+                        omitted.append({"shot_no": card["shot_no"], "field": key})
+                lines = []
+                for line in pattern.splitlines():
+                    keys = FIELD_RE.findall(line)
+                    if len(keys) == 1 and keys[0] in shared and shared[keys[0]] == card.get(keys[0]):
+                        deduplicated.append({"shot_no": card["shot_no"], "field": keys[0]})
+                    else:
+                        lines.append(line)
+                body = render_shot_part("\n".join(lines), template, card, program)
+                if body:
+                    parts.append(body)
+                if name == "shot":
+                    for key, label in (("start_state", "起始"), ("end_state", "结束"),
+                                       ("action_timeline", "动作节奏"), ("audio_cues", "声音提示"),
+                                       ("subject_appearance", "外观"), ("subject_facing", "朝向"),
+                                       ("composition_design", "构图"), ("material_texture", "材质")):
+                        if _has_value(card, key):
+                            parts.append(f"{label}：{format_field(key, card[key])}")
+        raw = "\n".join(parts)
+        matches, text = scan_text(raw)
+        outputs.append({"model": model, "text": text,
+                        "sha256": hashlib.sha256(text.encode()).hexdigest(),
+                        "deduplicated_fields": deduplicated,
+                        "omitted_fields": omitted, "omitted_count": len(omitted),
+                        "adaptation": ("移除逐镜独立生成指令" if model == "seedance"
+                                       else "将逐镜整体设定改为带时间段的机位和运镜"),
+                        "prefix_replacements": len(cards),
+                        "filter": {"blocked": bool(matches), "matches": matches,
+                                   "injection_flags": scan_injection(raw)}})
+    return {"segments": segments, "prompts": outputs,
+            "reused_shots": len(cards), "card_edits": 0,
+            "needs_confirmation": ["单条时长", "画幅", "参考素材入口", "切点控制"],
+            "unsupported": None}
+
+
+def cmd_diff(args):
+    """按镜号比较两份镜头卡，反馈仅作返修范围约束，不注入提示词。"""
+    old, new = [load_analysis(path) for path in (args.before, args.after)]
+    if old["modality"] != new["modality"] or new["modality"] not in ("video", "image"):
+        die("diff 需要两份同模态的视频或图片镜头卡", 4)
+    previous, current = old["semantic_analysis"], new["semantic_analysis"]
+    left, right = [validate_shots(data, new["modality"]) for data in (previous, current)]
+    if len(left) != len(right):
+        die("镜头数量变化，不能按镜号核对局部返修，请先对齐分镜", 4)
+
+    def changed(a, b):
+        return sorted(k for k in a.keys() | b.keys()
+                      if k != "shots" and (k not in a or k not in b or a[k] != b[k]))
+
+    fields = changed(previous, current)
+    edits = [{"shot_no": a["shot_no"], "fields": changed(a, b)}
+             for a, b in zip(left, right) if a != b]
+    touched = {item["shot_no"] for item in edits}
+    numbers = {card["shot_no"] for card in right}
+    report = {"subcommand": "diff", "changed_shots": edits, "program_fields": fields,
+              "unchanged_cards": sorted(numbers - touched),
+              "changed_field_count": len(fields) + sum(len(x["fields"]) for x in edits)}
+    if args.feedback:
+        feedback = load_json(args.feedback, "反馈")
+        failed = feedback.get("failed_shots") if isinstance(feedback, dict) else None
+        if (not isinstance(failed, list) or
+                any(type(n) is not int or n not in numbers for n in failed) or
+                len(set(failed)) != len(failed)):
+            die("反馈 failed_shots 应为不重复的有效镜号数组", 4)
+        report["outside_scope"] = sorted(touched - set(failed))
+        # 只改证据、备注等字段不能证明返修已落实到提示词。
+        rendered = set(SHOT_STRING_FIELDS + ("duration_s", "anchors", "action_timeline",
+                                             "audio_cues", "negative_words")) - {"shot_note"}
+        content_changes = {e["shot_no"] for e in edits if rendered.intersection(e["fields"])}
+        report["pending"] = sorted(set(failed) - content_changes)
+        report["scope_ok"] = not (report["outside_scope"] or report["pending"] or fields)
+    emit(report, args.output)
+    if report.get("scope_ok") is False:
+        die("返修范围需要复核，请检查全局变化、越界镜头或未改的失败镜头", 4)
+
+
 def cmd_shots(args):
     """实拍镜头反推：镜头卡 → 分镜表 + 各视频模型逐镜头 Prompt。"""
     analysis = load_analysis(args.analysis)
@@ -3483,7 +3617,8 @@ def cmd_shots(args):
     if not registry:
         die(f"模板目录 {args.template_dir} 下未发现模型模板", 4)
     if args.models is None:
-        args.models = (VIDEO_SHOT_MODELS if modality == "video"
+        args.models = (",".join(TIMELINE_MODELS) if args.timeline else
+                       VIDEO_SHOT_MODELS if modality == "video"
                        else IMAGE_SHOT_MODELS)
     models, unknown = resolve_models(args.models, registry)
     if unknown:
@@ -3496,6 +3631,9 @@ def cmd_shots(args):
     if not capable:
         die("给定的模型都没有 shot_style 逐镜头模板（模板需含 shot_style 段）", 1)
 
+    if args.timeline and (modality != "video" or set(models) - set(TIMELINE_MODELS)
+                          or len(capable) != len(models)):
+        die("--timeline 仅支持视频镜头卡与 Seedance、Kling 模板", 1)
     if args.dims and args.auto:
         die("--dims 与 --auto 只能二选一", 1)
     if args.dims:
@@ -3548,7 +3686,8 @@ def cmd_shots(args):
                 dict(flag, prompt=source) for flag in scan_injection(prompt["text"]))
             hit, clean = scan_text(prompt["text"])
             matches.extend(hit)
-            sanitized.append(dict(prompt, text=clean))
+            sanitized.append(dict(prompt, text=clean,
+                                  sha256=hashlib.sha256(clean.encode()).hexdigest()))
         all_texts.extend(p["text"] for p in sanitized)
         if matches:
             blocked_any = True
@@ -3584,6 +3723,11 @@ def cmd_shots(args):
         "review_checklist": build_shot_review_checklist(
             semantic, shots, all_texts),
     }
+    if args.timeline:
+        timeline = build_timeline(program, shots, models, registry)
+        result["timeline"] = timeline
+        blocked_any |= any(p["filter"]["blocked"] for p in timeline["prompts"])
+        all_texts.extend(p["text"] for p in timeline["prompts"])
     reuse_plan = build_reuse_plan(semantic)
     if reuse_plan:
         result["reuse_plan"] = reuse_plan
@@ -3624,6 +3768,21 @@ def emit_shots_text(result, output):
         "| 镜头 | 景别 | 机位 | 运镜 | 时长(s) | 画面动作 | 转场 |",
         "|---:|---|---|---|---:|---|---|",
     ]
+    if "timeline" in result:
+        timeline = result["timeline"]
+        section = ["## 整片提示词", "",
+                   f"复用 {timeline['reused_shots']} 张卡，编译未改卡。"
+                   "平台限制未核实，请确认" + "、".join(timeline["needs_confirmation"]) + "。", ""]
+        for prompt in timeline["prompts"]:
+            section.extend([f"### {prompt['model']}", "",
+                            f"{prompt['adaptation']}，共 {prompt['prefix_replacements']} 处。"
+                            f"省略 {prompt['omitted_count']} 个空字段，"
+                            f"合并 {len(prompt['deduplicated_fields'])} 个重复字段。", ""])
+            if prompt["filter"]["blocked"] or prompt["filter"]["injection_flags"]:
+                section.append("请复核过滤或注入标记。")
+            section.extend(["```text", prompt["text"], "```", ""])
+        pos = lines.index("## 分镜总表")
+        lines[pos:pos] = section
     for row in result.get("storyboard", []):
         lines.append(
             f"| {row['shot_no']} | {cell(row['shot_size'])} | {cell(row['camera_angle'])} "
@@ -4378,6 +4537,13 @@ def main():
     p_shots.add_argument("--models",
                          help="目标模型列表（逗号分隔/别名，需模板含 shot_style；"
                               "默认视频四模型，图片六模型）")
+    p_diff = sub.add_parser("diff", help="比较前后镜头卡，可按反馈核对返修范围")
+    p_diff.add_argument("--before", required=True)
+    p_diff.add_argument("--after", required=True)
+    p_diff.add_argument("--feedback", help="JSON 文件，含 failed_shots 镜号列表")
+    p_diff.add_argument("-o", "--output")
+    p_shots.add_argument("--timeline", action="store_true",
+                         help="额外生成整片时间轴，默认 Seedance 和 Kling")
     p_shots.add_argument("--dims",
                          help="逐镜头评分 JSON：[{shot_no, dims: [{key, score, note}]}]")
     p_shots.add_argument("--auto", action="store_true",
@@ -4427,6 +4593,8 @@ def main():
         cmd_all(args)
     elif args.command == "scenes":
         cmd_scenes(args)
+    elif args.command == "diff":
+        cmd_diff(args)
     elif args.command == "shots":
         cmd_shots(args)
     elif args.command == "workflow":

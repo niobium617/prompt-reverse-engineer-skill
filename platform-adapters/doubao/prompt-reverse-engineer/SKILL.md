@@ -157,9 +157,17 @@ description: "多模态 Prompt 逆向工程技能。当用户提供一段文本�
 | analyze_video.py | `<input> [--max-seconds 120] [--max-keyframes 24] [-o out.json]` | 镜头切分 + 首/中/末关键帧与变化帧路径 + 变化曲线 + 逐镜运镜轴/色彩/黑边/人脸提示信封 JSON |
 | analyze_scenes.py | `<input> [-o out.json]` | 叙事文本场景切分信号信封 JSON |
 | analyze_workflow.py | `<workflow.json> [-o wf.json]` | ComfyUI API/UI JSON 只读解析（节点/连线/模型/参数/依赖/问题/置信度） |
-| prompt_compiler.py | `all \| compile \| score \| filter \| optimize \| scenes \| shots \| workflow \| ir validate \| validate-templates` 子命令（`--help` 查看参数）；`compile`/`all` 支持 `--kind prompt\|recreate\|edit\|reference_guided\|compose\|anchored_composition\|conversational_refinement\|text_layout\|storyboard\|image_to_video\|first_last_frame\|reference_to_video\|video_edit\|video_extend` | 编译/评分/过滤/优化诊断/逐场景编译/逐镜编译/IR 校验/模板校验结果 |
+| prompt_compiler.py | `all \| compile \| score \| filter \| optimize \| scenes \| shots \| diff \| workflow \| ir validate \| validate-templates` 子命令（`--help` 查看参数）；`compile`/`all` 支持 `--kind prompt\|recreate\|edit\|reference_guided\|compose\|anchored_composition\|conversational_refinement\|text_layout\|storyboard\|image_to_video\|first_last_frame\|reference_to_video\|video_edit\|video_extend` | 编译/评分/过滤/优化诊断/逐场景编译/逐镜编译/IR 校验/模板校验结果 |
 
 场景化编译：`python <技能目录>/scripts/prompt_compiler.py scenes --analysis story.json [--image-models mj,sd] [--video-models sora] [--dims dims.json | --auto] [--format md]`，story JSON 契约见 `references/prompt_framework.md` 2.5 节；`--dims` 为逐场景评分 `[{scene_no, dims: [{key, score, note}]}]`。`--format md` 输出场景总览表 + Prompt 卡片 + 评分表。
+
+#### 整片时间轴与返修核对（3.6）
+
+同一份视频镜头卡换 Seedance 或 Kling 时，直接复用原卡。需要一条完整视频时使用 `shots --timeline`，不传模型则同时输出这两款。只把 Markdown 的「整片提示词」对应代码块或 JSON 的 `timeline.prompts[].text` 送入生成入口。后面的逐镜稿供审查和单镜返修。若无脚本环境，按各镜秒数累加时间段，只写一次整片时长、画幅与风格，保留运镜与转场，省略空字段。
+
+总秒数必须与镜头秒数之和相等。各镜的动作节奏沿用镜内时间。保留明确的转场，不自行补硬切。遇到不支持的模型组合时分别运行普通逐镜命令。检查 `filter` 和注入标记，确认平台入口的时长、画幅、素材与切点控制。`unsupported: null` 表示尚未核实。省略字段数按镜号和字段计，编译自动处理量不能换算成人工工时。
+
+局部返修时先保留原卡，复制后仅修改失败镜头。将盲评失败镜号写为 `{"failed_shots":[2]}`，再运行 `prompt_compiler.py diff --before 原卡.json --after 返修.json --feedback 反馈.json`。两版须同模态、镜号对应且数量一致。程序按字段计数，数组按一个字段计。全局变化、越界或漏改均返回 4，先复核报告。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
 
 逐镜编译：`python <技能目录>/scripts/prompt_compiler.py shots --analysis shots.json [--models sora,runway,veo,seedance|mj,sd,...] [--dims dims.json | --auto] [--sanitize] [--format md]`（未指定时按模态取默认：视频四款 / 图片六款），shots JSON 契约见 `references/prompt_framework.md` 2.6 节，`--dims` 为逐镜评分 `[{shot_no, dims: [{key, score, note}]}]`。`--format md` 输出分镜总表 + 复用计划（声明 `reuse_mode` 时）+ 镜头卡 + 逐镜 Prompt + 评分 + 审查清单（6/9 项）；安全阻断（退出码 5）时加 `--sanitize` 改输出净化稿。
 
