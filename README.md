@@ -258,9 +258,13 @@ Seedance 模板（`assets/templates/seedance.json`）与 Sora / Runway / Veo 模
 
 总秒数必须与镜头秒数之和相等。各镜的动作节奏沿用镜内时间。保留明确的转场，不自行补硬切。遇到不支持的模型组合时分别运行普通逐镜命令。检查 `filter` 和注入标记，确认平台入口的时长、画幅、素材与切点控制。`unsupported: null` 表示尚未核实。省略字段数按镜号和字段计，编译自动处理量不能换算成人工工时。
 
-局部返修时先保留原卡，复制后仅修改失败镜头。将盲评失败镜号写为 `{"failed_shots":[2]}`，再运行 `prompt_compiler.py diff --before 原卡.json --after 返修.json --feedback 反馈.json`。两版须同模态、镜号对应且数量一致。程序按字段计数，数组按一个字段计。全局变化、越界或漏改均返回 4，先复核报告。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
+局部返修时先保留原卡，复制后仅修改失败镜头。将盲评失败镜号写为 `{"failed_shots":[2]}`，再运行 `prompt_compiler.py diff --before 原卡.json --after 返修.json --feedback 反馈.json`。两版须同模态、镜号对应且数量一致。视频返修还会按秒累加两版时间轴。反馈范围外的镜头必须保持原起止时间，两版的逐镜时长之和都须严格等于各自声明的总时长。若只改动作，请保留原时长。多镜调整须在允许范围内补足时长，不能挪动中间未获准的镜头。全局变化、越界、漏改或总时长不符均返回 4。
+
+报告中 `unchanged_cards` 只说明卡片字段相同。`timing_changes` 列出移动前后的起止秒数及差值，负值表示提前。`outside_scope` 同时包含字段越界和时间越界。`duration_mismatches` 标明原卡或返修卡的总时长问题。被前镜带着移动的镜头仍需实际返修。程序按字段计数，数组按一个字段计。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
 
 在仓库根目录离线复现[雨夜咖啡排练](docs/2026-12-13-雨夜咖啡.md)，示例卡为合成数据。查看[两款模型的整片输出](docs/rain-coffee/timeline-v3.6.md)。
+
+准备新人试做时，运行 `python tools/pack_rain_coffee.py --output .tmp/trial-01.zip`。只发 ZIP，包内含[新人说明](docs/rain-coffee/新人试做.txt)。[主持人核对方法与演练结果](docs/rain-coffee/返修验收.md)另存。
 
 ```bash
 python prompt-reverse-engineer-skill/scripts/prompt_compiler.py shots --analysis docs/rain-coffee/draft.json --timeline --format md
@@ -408,7 +412,7 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py optimize \
     ├── gen_examples.py                # 从 fixtures 重新生成全部示例（四模态 + 专项 + Prompt 优化，确定性）
     ├── gen_registry.py                # 从模板与 creative-platforms 生成三份注册表（确定性，--check）
     ├── benchmarks.py                  # 基准执行器（结构层自动校验，语义层只标记人工）
-    ├── verify.py                      # 离线端到端验证（87 项断言）
+    ├── verify.py                      # 离线端到端验证（89 项断言）
     └── fixtures/                      # 金标语义分析 JSON（契约测试/字段范例）
 ```
 
@@ -452,7 +456,7 @@ python tools/benchmarks.py --check
 python tools/benchmarks.py --suite image --check
 ```
 
-87 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
+89 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
 
 | 层 | 覆盖 |
 |---|---|

@@ -2939,11 +2939,73 @@ def main():
                 assert report["pending"] == [1] and report["outside_scope"] == [2]
         return True, "局部修改、越界、漏改、重复和无效反馈"
 
+    def coffee_timing(name, seconds, total=15):
+        def update(s):
+            s["total_duration"] = total
+            for card, duration in zip(s["shots"], seconds):
+                card["duration_s"] = duration
+        return coffee_case(name, update)
+
+    def compare_timing(before, after, failed, expected):
+        cmd = compiler + ["diff", "--before", before, "--after", after]
+        if failed is not None:
+            feedback = TMP / "timing-feedback.json"
+            feedback.write_text(json.dumps({"failed_shots": failed}), encoding="utf-8")
+            cmd += ["--feedback", feedback]
+        rc, out, err = run(cmd)
+        assert rc == expected, (rc, decode(out), decode(err))
+        data = json.loads(out)
+        if failed is not None:
+            assert data["scope_ok"] == (expected == 0)
+        return data
+
+    def timing_scope():
+        drift = coffee_timing("early", [4.8, 5, 5])
+        report = compare_timing(coffee, drift, [1], 4)
+        assert report["outside_scope"] == [2, 3] and report["unchanged_cards"] == [2, 3]
+        assert report["pending"] == [] and report["changed_field_count"] == 1
+        assert report["duration_mismatches"] == {"after": {"actual_s": 14.8, "declared_s": 15}}
+        changes = report["timing_changes"]
+        assert [x["shot_no"] for x in changes] == [1, 2, 3]
+        assert changes[1]["before"] == {"start_s": 5, "end_s": 10}
+        assert changes[1]["after"] == {"start_s": 4.8, "end_s": 9.8}
+        assert [x["start_delta_s"] for x in changes] == [0, -0.2, -0.2]
+        assert [x["end_delta_s"] for x in changes] == [-0.2] * 3
+        info = compare_timing(coffee, drift, None, 0)
+        assert "scope_ok" not in info and info["timing_changes"] == changes
+        # 总长正确，仍不能让两个获准返修镜头之间的镜头平移。
+        balanced = coffee_timing("balanced", [4.8, 5, 5.2])
+        info = compare_timing(coffee, balanced, [1, 3], 4)
+        assert info["outside_scope"] == [2] and info["duration_mismatches"] == {}
+        info = compare_timing(coffee, balanced, [1, 2, 3], 4)
+        assert info["pending"] == [2]  # 被动平移不是主动返修
+        return True, "提前 0.2 秒、隔镜补时、被动平移与无反馈报告"
+
+    def timing_totals():
+        late = coffee_timing("late", [5, 5.2, 5])
+        info = compare_timing(coffee, late, [2], 4)
+        assert info["outside_scope"] == [3]
+        assert info["timing_changes"][-1]["start_delta_s"] == 0.2
+        tail = coffee_timing("tail", [5, 5, 4.8])
+        info = compare_timing(coffee, tail, [3], 4)
+        assert info["outside_scope"] == [] and "after" in info["duration_mismatches"]
+        assert "before" in compare_timing(tail, coffee, [3], 4)["duration_mismatches"]
+        decimal = coffee_timing("split", [0.1, 0.2, 0.3], 0.6)
+        fixed = coffee_timing("redistribute", [0.2, 0.1, 0.3], 0.6)
+        info = compare_timing(decimal, fixed, [1, 2], 0)
+        assert [x["shot_no"] for x in info["timing_changes"]] == [1, 2]
+        assert info["outside_scope"] == [] and info["duration_mismatches"] == {}
+        content = coffee_case("content", lambda s: s["shots"][1].update(focus="杯沿"))
+        assert compare_timing(coffee, content, [2], 0)["timing_changes"] == []
+        return True, "延后、末镜、原卡总长、小数等长重分配和纯内容修改"
+
     checks = [
         ("整片/双模型", timeline_compile),
         ("整片/边界", timeline_bounds),
         ("整片/过滤", timeline_filter),
         ("整片/返修范围", shot_diff),
+        ("整片/返修时间越界", timing_scope),
+        ("整片/返修总时长", timing_totals),
         ("单元层/analyze_text", unit_text),
         ("单元层/analyze_image", unit_image),
         ("单元层/analyze_video", unit_video),

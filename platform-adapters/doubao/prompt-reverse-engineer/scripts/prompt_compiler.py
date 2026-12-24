@@ -3489,18 +3489,27 @@ def load_shot_dims(path, shot_numbers):
 TIMELINE_MODELS = ("seedance", "kling")
 
 
-def build_timeline(program, cards, models, registry):
-    """从同一份卡渲染整片。按十进制累加，避免拼接单镜生成指令。"""
-    segments = []
+def shot_intervals(cards):
+    """整片编译与局部返修使用相同的十进制边界，比较前不转成浮点数。"""
+    intervals = []
     start = Decimal(0)
     for card in cards:
         end = start + Decimal(str(card["duration_s"]))
-        segments.append({"shot_no": card["shot_no"], "start_s": float(start),
-                         "end_s": float(end), "range": f"{start:f}–{end:f} 秒"})
+        intervals.append((start, end))
         start = end
-    if start != Decimal(str(program["total_duration"]).strip()):
+    return intervals
+
+
+def build_timeline(program, cards, models, registry):
+    """从同一份卡渲染整片，避免拼接单镜生成指令。"""
+    intervals = shot_intervals(cards)
+    total = intervals[-1][1]
+    if total != Decimal(str(program["total_duration"]).strip()):
         die("--timeline 要求各镜时长之和严格等于 total_duration，请先校正时间轴", 4)
-    common = [f"生成一条 {start:f} 秒视频，画幅 {program['aspect_ratio']}，"
+    segments = [{"shot_no": card["shot_no"], "start_s": float(start),
+                 "end_s": float(end), "range": f"{start:f}–{end:f} 秒"}
+                for card, (start, end) in zip(cards, intervals)]
+    common = [f"生成一条 {total:f} 秒视频，画幅 {program['aspect_ratio']}，"
               f"风格为{program['style']}。按以下时间轴依次呈现 {len(cards)} 个镜头。"]
     for key, label in (("color_script", "色彩"), ("sound_plan", "声音"),
                        ("continuity_notes", "连续性")):
@@ -3584,6 +3593,28 @@ def cmd_diff(args):
     report = {"subcommand": "diff", "changed_shots": edits, "program_fields": fields,
               "unchanged_cards": sorted(numbers - touched),
               "changed_field_count": len(fields) + sum(len(x["fields"]) for x in edits)}
+    retimed = set()
+    mismatches = {}
+    if new["modality"] == "video":
+        before, after = shot_intervals(left), shot_intervals(right)
+        timing_changes = []
+        for card, (s0, e0), (s1, e1) in zip(right, before, after):
+            if (s0, e0) == (s1, e1):
+                continue
+            retimed.add(card["shot_no"])
+            timing_changes.append({
+                "shot_no": card["shot_no"],
+                "before": {"start_s": float(s0), "end_s": float(e0)},
+                "after": {"start_s": float(s1), "end_s": float(e1)},
+                "start_delta_s": float(s1 - s0), "end_delta_s": float(e1 - e0),
+            })
+        for label, program, intervals in (("before", previous, before), ("after", current, after)):
+            actual = intervals[-1][1]
+            declared = Decimal(str(program["total_duration"]).strip())
+            if actual != declared:
+                mismatches[label] = {"declared_s": float(declared), "actual_s": float(actual)}
+        report["timing_changes"] = timing_changes
+        report["duration_mismatches"] = mismatches
     if args.feedback:
         feedback = load_json(args.feedback, "反馈")
         failed = feedback.get("failed_shots") if isinstance(feedback, dict) else None
@@ -3591,16 +3622,28 @@ def cmd_diff(args):
                 any(type(n) is not int or n not in numbers for n in failed) or
                 len(set(failed)) != len(failed)):
             die("反馈 failed_shots 应为不重复的有效镜号数组", 4)
-        report["outside_scope"] = sorted(touched - set(failed))
+        allowed = set(failed)
+        # 卡片内容没有修改的镜头，仍可能因前镜时长改变而整体平移。
+        report["outside_scope"] = sorted((touched | retimed) - allowed)
         # 只改证据、备注等字段不能证明返修已落实到提示词。
         rendered = set(SHOT_STRING_FIELDS + ("duration_s", "anchors", "action_timeline",
                                              "audio_cues", "negative_words")) - {"shot_note"}
         content_changes = {e["shot_no"] for e in edits if rendered.intersection(e["fields"])}
-        report["pending"] = sorted(set(failed) - content_changes)
-        report["scope_ok"] = not (report["outside_scope"] or report["pending"] or fields)
+        report["pending"] = sorted(allowed - content_changes)
+        report["scope_ok"] = not (report["outside_scope"] or report["pending"] or fields or mismatches)
     emit(report, args.output)
     if report.get("scope_ok") is False:
-        die("返修范围需要复核，请检查全局变化、越界镜头或未改的失败镜头", 4)
+        reasons = []
+        if fields:
+            reasons.append(f"全局字段变化 {fields}")
+        if report["outside_scope"]:
+            reasons.append(f"越界镜头 {report['outside_scope']}（含起止时间变化）")
+        if report["pending"]:
+            reasons.append(f"未改的失败镜头 {report['pending']}")
+        for key, item in mismatches.items():
+            name = "原卡" if key == "before" else "返修卡"
+            reasons.append(f"{name}合计 {item['actual_s']} 秒，应为 {item['declared_s']} 秒")
+        die("返修范围需要复核：" + "；".join(reasons), 4)
 
 
 def cmd_shots(args):

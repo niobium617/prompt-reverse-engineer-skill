@@ -167,7 +167,9 @@ description: "多模态 Prompt 逆向工程技能。当用户提供一段文本�
 
 总秒数必须与镜头秒数之和相等。各镜的动作节奏沿用镜内时间。保留明确的转场，不自行补硬切。遇到不支持的模型组合时分别运行普通逐镜命令。检查 `filter` 和注入标记，确认平台入口的时长、画幅、素材与切点控制。`unsupported: null` 表示尚未核实。省略字段数按镜号和字段计，编译自动处理量不能换算成人工工时。
 
-局部返修时先保留原卡，复制后仅修改失败镜头。将盲评失败镜号写为 `{"failed_shots":[2]}`，再运行 `prompt_compiler.py diff --before 原卡.json --after 返修.json --feedback 反馈.json`。两版须同模态、镜号对应且数量一致。程序按字段计数，数组按一个字段计。全局变化、越界或漏改均返回 4，先复核报告。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
+局部返修时先保留原卡，复制后仅修改失败镜头。将盲评失败镜号写为 `{"failed_shots":[2]}`，再运行 `prompt_compiler.py diff --before 原卡.json --after 返修.json --feedback 反馈.json`。两版须同模态、镜号对应且数量一致。视频返修还会按秒累加两版时间轴。反馈范围外的镜头必须保持原起止时间，两版的逐镜时长之和都须严格等于各自声明的总时长。若只改动作，请保留原时长。多镜调整须在允许范围内补足时长，不能挪动中间未获准的镜头。全局变化、越界、漏改或总时长不符均返回 4。
+
+报告中 `unchanged_cards` 只说明卡片字段相同。`timing_changes` 列出移动前后的起止秒数及差值，负值表示提前。`outside_scope` 同时包含字段越界和时间越界。`duration_mismatches` 标明原卡或返修卡的总时长问题。被前镜带着移动的镜头仍需实际返修。程序按字段计数，数组按一个字段计。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
 
 逐镜编译：`python <技能目录>/scripts/prompt_compiler.py shots --analysis shots.json [--models sora,runway,veo,seedance|mj,sd,...] [--dims dims.json | --auto] [--sanitize] [--format md]`（未指定时按模态取默认：视频四款 / 图片六款），shots JSON 契约见 `references/prompt_framework.md` 2.6 节，`--dims` 为逐镜评分 `[{shot_no, dims: [{key, score, note}]}]`。`--format md` 输出分镜总表 + 复用计划（声明 `reuse_mode` 时）+ 镜头卡 + 逐镜 Prompt + 评分 + 审查清单（6/9 项）；安全阻断（退出码 5）时加 `--sanitize` 改输出净化稿。
 
