@@ -9,6 +9,7 @@
   all      compile + filter + score 串联
   scenes   叙事文本逐场景编译（image + video）
   shots    实拍镜头反推：逐镜头卡 → 各模型独立 Prompt（shot_style 模板）
+  preflight 口型同步前逐镜离线预检（只读人工标注）
   workflow 工作流跨平台兼容性报告（只读；不生成/不导入可导入工作流）
   ir validate  校验分析 JSON 是否符合 IR 1.0（references/ir_spec.md）
   validate-templates  校验模板元数据/占位符/用途契约（全部错误一次列出）
@@ -3646,6 +3647,140 @@ def cmd_diff(args):
         die("返修范围需要复核：" + "；".join(reasons), 4)
 
 
+# 口型同步预检只使用人工标注。允许缺少创作字段的部分镜头卡独立筛查。
+LIPSYNC_LABELS = {"try": "可尝试", "review": "需人工复核", "unsupported": "不支持"}
+
+
+def _seconds(value, allow_zero=False):
+    if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
+        return None
+    return Decimal(str(value)) if value or allow_zero else None
+
+
+def lipsync_check(card):
+    issues = {}
+
+    def flag(code, reason):
+        issues[code] = reason
+
+    count = card.get("people_visible")
+    scope = card.get("target_scope")
+    if type(count) is not int or count < 1:
+        flag("people_unclear", "未确认画面有人，请核对同框人数。")
+    elif count > 1 and scope == "one":
+        flag("selective_sync", "本预检规则不支持多人同框只改一人，请裁成单人镜头后复核。")
+    elif count > 1:
+        flag("multiple_people", "多人同框，请拆分说话轮次并逐人复核。")
+    if scope != "one":
+        flag("scope_unclear", "仅自动筛选单人目标，请确认同步范围。")
+    target = card.get("target_speaker")
+    speakers = card.get("visible_speakers")
+    unknown = {"", "unknown", "none", "null", "n/a", "?", "未知", "不确定", "不明", "待确认", "无"}
+    if (not isinstance(target, str) or target.strip().casefold() in unknown
+            or speakers != [target]):
+        flag("speaker_unclear", "可见说话人和指定目标未唯一对应，请核对实际发声者。")
+    for key, good, reason, missing in (
+        ("mouth_occluded", False, "嘴部被遮挡，请换用唇线持续可见的片段。", "请核对嘴部遮挡。"),
+        ("frontal", True, "非正脸，请检查侧脸角度和唇形。", "请确认是否正脸。"),
+        ("rapid_cuts", False, "切镜频繁，请先拆成连续镜头。", "请核对切镜频率。"),
+    ):
+        value = card.get(key)
+        if type(value) is not bool:
+            flag(key + "_unknown", missing)
+        elif value != good:
+            flag(key, reason)
+
+    video = _seconds(card.get("duration_s"))
+    original = _seconds(card.get("original_audio_s"))
+    new = _seconds(card.get("new_audio_s"))
+    if video is None:
+        flag("duration_unknown", "请核对镜头时长。")
+    if original is None:
+        flag("original_unknown", "请核对原音轨覆盖时长。")
+    elif video is not None and original > video:
+        flag("original_overrun", "原音轨长于镜头，请确认已按同一时间段截取。")
+    if new is None:
+        flag("new_unknown", "请提供有效的新音频时长。")
+    if "source_in_s" in card or "source_out_s" in card:
+        start = _seconds(card.get("source_in_s"), allow_zero=True)
+        end = _seconds(card.get("source_out_s"))
+        if start is None or end is None or end <= start or end - start != video:
+            flag("window_mismatch", "请核对原片入点、出点与镜头时长。")
+    overrun = None
+    if new is not None and video is not None:
+        overrun = max(Decimal(0), new - video)
+        if overrun:
+            flag("new_overrun", f"新音频超出镜头 {overrun:f} 秒，请缩短配音或延长画面。")
+
+    decision = "unsupported" if "selective_sync" in issues else "review" if issues else "try"
+    basis = card.get("new_audio_basis")
+    simulated = isinstance(basis, str) and ("模拟" in basis or basis.casefold() == "simulated")
+    return {"shot_no": card["shot_no"], "decision": decision, "status": LIPSYNC_LABELS[decision],
+            "duration_s": float(video) if video is not None else None,
+            "original_audio_s": float(original) if original is not None else None,
+            "new_audio_s": float(new) if new is not None else None,
+            "simulated": simulated, "overrun_s": float(overrun) if overrun is not None else None,
+            "reason_codes": list(issues),
+            "reasons": list(issues.values()) or ["单人正脸、唇线可见、目标明确，新音频未超长。"]}
+
+
+def preflight_markdown(report):
+    def numbers(group):
+        return "、".join(map(str, report[group])) or "无"
+
+    lines = ["# 口型同步预检", "", f"- 可尝试镜号　{numbers('try_list')}",
+             f"- 需人工复核　{numbers('review_list')}", f"- 不支持　{numbers('unsupported_list')}", "",
+             "| 镜号 | 结论 | 视频秒 | 原音秒 | 新音秒 | 超出秒 | 依据与建议 |",
+             "|---:|---|---:|---:|---:|---:|---|"]
+    for row in report["results"]:
+        times = ["未知" if row[k] is None else str(row[k]) for k in
+                 ("duration_s", "original_audio_s", "new_audio_s", "overrun_s")]
+        if row["simulated"]:
+            times[2] += "（模拟）"
+        cells = [str(row["shot_no"]), row["status"], *times, "".join(row["reasons"])]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines + ["", report["notice"], ""])
+
+
+def cmd_preflight(args):
+    for path in (args.analysis, args.output):
+        if path and ("://" in path or path.startswith(("//", "\\\\"))):
+            die("预检仅接受本地路径", 1)
+    if args.output and (Path(args.analysis).resolve() == Path(args.output).resolve()
+                        or (Path(args.analysis).exists() and Path(args.output).exists()
+                            and Path(args.analysis).samefile(args.output))):
+        die("预检输出不能覆盖输入镜头卡", 1)
+    analysis = load_analysis(args.analysis)
+    if analysis["modality"] != "video":
+        die("preflight 只接受视频镜头卡", 4)
+    cards = analysis["semantic_analysis"].get("shots")
+    if not isinstance(cards, list) or not cards:
+        die("预检需要非空 semantic_analysis.shots 数组", 4)
+    seen = set()
+    rows = []
+    for card in cards:
+        no = card.get("shot_no") if isinstance(card, dict) else None
+        if type(no) is not int or no < 1 or no in seen:
+            die("预检镜号 shot_no 必须是唯一的正整数", 4)
+        seen.add(no)
+        rows.append(lipsync_check(card))
+    report = {"schema_version": SCHEMA_VERSION, "tool": TOOL, "subcommand": "preflight",
+              "profile": "lipsync", "results": rows,
+              "notice": "仅按人工标注预检，假设新音从镜头起点开始。未识别人脸或声音，未调用生成接口。可尝试不保证同步效果。"}
+    for decision in LIPSYNC_LABELS:
+        report[decision + "_list"] = [r["shot_no"] for r in rows if r["decision"] == decision]
+    if args.format == "json":
+        emit(report, args.output)
+    else:
+        text = preflight_markdown(report)
+        if args.output:
+            Path(args.output).write_text(text, encoding="utf-8", newline="\n")
+        else:
+            print(text, end="")
+    if args.strict and (report["review_list"] or report["unsupported_list"]):
+        die("预检有待复核或不支持的镜头，请查看报告", 6)
+
+
 def cmd_shots(args):
     """实拍镜头反推：镜头卡 → 分镜表 + 各视频模型逐镜头 Prompt。"""
     analysis = load_analysis(args.analysis)
@@ -4580,6 +4715,11 @@ def main():
     p_shots.add_argument("--models",
                          help="目标模型列表（逗号分隔/别名，需模板含 shot_style；"
                               "默认视频四模型，图片六模型）")
+    preflight = sub.add_parser("preflight", help="口型同步离线预检，仅检查标注和时长")
+    preflight.add_argument("--analysis", required=True, help="本地视频镜头卡 JSON")
+    preflight.add_argument("--format", choices=("json", "md"), default="json")
+    preflight.add_argument("--strict", action="store_true", help="存在复核或不支持镜头时输出报告并退出 6")
+    preflight.add_argument("-o", "--output")
     p_diff = sub.add_parser("diff", help="比较前后镜头卡，可按反馈核对返修范围")
     p_diff.add_argument("--before", required=True)
     p_diff.add_argument("--after", required=True)
@@ -4636,6 +4776,13 @@ def main():
         cmd_all(args)
     elif args.command == "scenes":
         cmd_scenes(args)
+    elif args.command == "preflight":
+        try:
+            cmd_preflight(args)
+        except UnicodeDecodeError:
+            die("预检输入应为 UTF-8 JSON", 4)
+        except OSError as exc:
+            die(f"无法访问预检文件：{exc}", 2)
     elif args.command == "diff":
         cmd_diff(args)
     elif args.command == "shots":

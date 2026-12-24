@@ -20,6 +20,8 @@
 
 用户提供了具体内容（粘贴的文本、图片、视频文件路径或 URL），并表达「逆向 / 复刻 / 拆解 / 变成 prompt / 优化 prompt」意图时执行本技能。用户提供**剧本 / 小说 / 文章等叙事文本**并要求「生成对应场景的图片/视频提示词 / 把故事变成画面 / 逐场景出图」时，按第 2 节叙事文本分支执行；用户提供**真实图片或实拍视频**并要求「反推镜头提示词 / 复刻这个运镜 / 拆成分镜」时，按第 2 节实拍镜头分支执行（输出逐镜头卡 + 分镜表，而非整片 Prompt）。用户要求「把 Prompt / 分镜落到 **ComfyUI / Runway / LibTV / UPDream** 里怎么搭 / 怎么填 / 怎么映射」时，读 `platforms/<平台 ID>/` 资料并按第 4 节平台映射格式输出；没有平台资料时只给通用 Prompt。纯闲聊或与内容逆向无关的任务不激活。
 
+用户要求在配音或本地化前排查对口型风险时，优先走口型同步预检。接受本地镜头卡和人工标注，缺少配音时长时仍可出复核清单。
+
 **Prompt 优化分支的判定**：输入是**一段已经写好的 Prompt / 提示词**（不是待逆向的作品），且用户表达「优化 / 改写 / 诊断 / 提升 / 看看哪里不好 / 怎么改」→ 走第 2 节 Prompt 优化分支，复用本技能既有标准，而不是重新逆向。若用户给的是文案、剧本、图片或视频并要求优化，仍按对应模态的常规分支执行（例如「优化这段文案」是文本逆向，不是 Prompt 优化）。
 
 ### 2. 核心工作流（六步，严格按序）
@@ -27,6 +29,8 @@
 **Prompt 优化分支**：若输入为已写好的 Prompt 且用户要求优化/改写/诊断，改走：`prompt_compiler.py optimize`（`--prompt` / `--file` / `--stdin` 三选一）做确定性诊断——自动判定模态与模型语法、逐字段覆盖检查、模糊/重复/冲突检测、模型参数语法检查、六维启发式评分、安全过滤 → Agent 按 `references/prompt_optimize_rules.md` 读问题清单，用**原稿已有事实**改写为 `semantic_analysis`（不编造主体/风格/参数，缺失项留空或标 `unknown:`）→ 再跑 `optimize --file original.txt --analysis optimized.json --auto`（或 `--dims` 人工分）编译目标模型 Prompt 并生成评分对比 → 按第 4 节 Prompt 优化格式输出。用户只要诊断时，停在问题清单与评分，不强行改写。原稿命中黑名单先提示重写；`--sanitize` 只用于诊断展示，不作为交付稿。规则详见 `references/prompt_optimize_rules.md`，契约见 `references/prompt_framework.md` 2.7 节。
 
 **叙事文本分支**：若输入为剧本/小说/文章且用户要求场景化生成，改走：`analyze_scenes.py` 获取场景切分信号 → Agent 通读全文提炼全局基调（summary/characters）并逐场景完成七段与分镜语义分析（契约见 `references/prompt_framework.md` 2.5 节，写入 story JSON）→ `prompt_compiler.py scenes` 编译（每场景图片默认 MJ/SD + 视频默认 Sora 2）→ 逐场景评分 → 按第 4 节场景化格式输出。安全过滤与降级规则与常规流程一致。
+
+**口型同步预检（3.7）**　按 `references/prompt_framework.md` 第 2.6.2 节填写视频卡。若用户提供本地视频，先以本地关键帧辅助人工检查，特别复核遮挡和切点前后。无法确认的字段用 null，不依据人脸数推断谁在说话，不用整片时长代替原音或新音时长。执行 `python scripts/prompt_compiler.py preflight --analysis 标注.json --format md`。依次给出可尝试、需人工复核、不支持的镜号，附原因、超出秒数与修改建议。指出模拟值和未知项。无执行环境时按同一规则手工核对并标明来源。只做筛查，不把预检标签写入生成提示词，不上传、不自动提交。只请求预检时到此结束。
 
 **实拍镜头分支**：若输入为真实图片或实拍视频且用户要求反推镜头/分镜，改走：`analyze_image.py` / `analyze_video.py` 获取 `local_features` 与 `shot_hints`（首/中/末关键帧、变化曲线与变化帧、运镜轴、逐镜色彩、黑边）→ **Read 原图或关键帧复核** → 逐镜头填写镜头卡（契约见 `references/prompt_framework.md` 2.6 节，写法见 `references/shot_reverse_rules.md`，写入 shots JSON）→ 若用户要在原镜头基础上局部修改 / 换拍法 / 延续 / 返修，在 JSON 顶层加 `reuse_mode`（`local_edit` / `variant` / `continuation` / `repair`，规则见 `shot_reverse_rules.md` 第五节）；跨镜人物 / 场景 / 风格资料放顶层 `character_profile` / `scene_profile` / `style_profile`（仅审查参考，不进 Prompt 正文）→ `prompt_compiler.py shots --analysis <json> [--models sora,runway,veo,seedance|mj,sd,...] [--dims dims.json | --auto] [--format md]` 逐个模型渲染独立 Prompt → 逐镜评分 + 镜头审查清单（声明复用模式时含 9 项）→ 按第 4 节镜头反推格式输出。脚本提示只是线索，景别/机位/运镜必须帧上复核；`unknown:` 不得进正文。
 
@@ -152,7 +156,7 @@
 | analyze_video.py | `<input> [--max-seconds 120] [--max-keyframes 24] [-o out.json]` | 镜头切分 + 首/中/末关键帧与变化帧路径 + 变化曲线 + 逐镜运镜轴/色彩/黑边/人脸提示信封 JSON |
 | analyze_scenes.py | `<input> [-o out.json]` | 叙事文本场景切分信号信封 JSON |
 | analyze_workflow.py | `<workflow.json> [-o wf.json]` | ComfyUI API/UI JSON 只读解析（节点/连线/模型/参数/依赖/问题/置信度） |
-| prompt_compiler.py | `all \| compile \| score \| filter \| optimize \| scenes \| shots \| diff \| workflow \| ir validate \| validate-templates` 子命令（`--help` 查看参数）；`compile`/`all` 支持 `--kind prompt\|recreate\|edit\|reference_guided\|compose\|anchored_composition\|conversational_refinement\|text_layout\|storyboard\|image_to_video\|first_last_frame\|reference_to_video\|video_edit\|video_extend` | 编译/评分/过滤/优化诊断/逐场景编译/逐镜编译/IR 校验/模板校验结果 |
+| prompt_compiler.py | `all \| compile \| score \| filter \| optimize \| scenes \| shots \| preflight \| diff \| workflow \| ir validate \| validate-templates` 子命令（`--help` 查看参数）；`compile`/`all` 支持 `--kind prompt\|recreate\|edit\|reference_guided\|compose\|anchored_composition\|conversational_refinement\|text_layout\|storyboard\|image_to_video\|first_last_frame\|reference_to_video\|video_edit\|video_extend` | 编译/评分/过滤/优化诊断/逐场景编译/逐镜编译/口型同步预检/IR 校验/模板校验结果 |
 
 场景化编译：`python <技能目录>/scripts/prompt_compiler.py scenes --analysis story.json [--image-models mj,sd] [--video-models sora] [--dims dims.json | --auto] [--format md]`，story JSON 契约见 `references/prompt_framework.md` 2.5 节；`--dims` 为逐场景评分 `[{scene_no, dims: [{key, score, note}]}]`。`--format md` 输出场景总览表 + Prompt 卡片 + 评分表。
 
@@ -575,6 +579,24 @@ python scripts/prompt_compiler.py shots --analysis shot.json \
 - 命中安全黑名单退出码 5（`--sanitize` 替换为 `[已过滤]` 后放行）；`unknown` 项泄漏进正文时输出 `warnings`。
 
 镜头语言词表、证据规则、逐模型写法与完整示例见 `references/shot_reverse_rules.md`。
+
+##### 2.6.2 口型同步预检（可选）
+
+`preflight` 读取本地 UTF-8 JSON，要求 `modality` 为 `video`，`semantic_analysis.shots` 为非空数组。每张卡的 `shot_no` 必须是唯一正整数，允许只筛选部分镜号。可以直接扩展完整镜头卡。只做预检时无需创作字段。使用 `shots` 编译时仍须满足完整卡契约。
+
+| 每镜字段 | 填写方式 |
+|---|---|
+| `people_visible` | 同框人数，整数。只把可明确判断的单人镜头列为候选。 |
+| `visible_speakers` | 当前可见并确认发声者的稳定标签数组，如 `["左侧"]`。无法辨认填 null。 |
+| `target_scope`、`target_speaker` | 指定一人填 `one` 和目标标签。目标须与唯一发声者一致。其他范围需复核。 |
+| `frontal`、`mouth_occluded`、`rapid_cuts` | 正脸、口部遮挡、快速切镜。分别用 JSON 布尔值，未知用 null。通过条件依次为 true、false、false。 |
+| `duration_s`、`original_audio_s`、`new_audio_s` | 镜头长度、选段原音轨覆盖时间、新音频长度。单位秒，均须为有限正数。原音覆盖可含停顿。 |
+| `source_in_s`、`source_out_s` | 可选原片入点和出点，成对提供。入点非负，出点减入点应等于镜头长度。 |
+| `new_audio_basis` | 演练时填 `simulated` 或注明“模拟”。模拟只用于规则验证，正式筛选请替换为实测值。 |
+
+预检假设新音频从镜头起点开始。超长量按新音频减画面时长计算，短于或等于画面时返回 0，无法计算返回 null。原音轨长于镜头也要复核。多人同框并指定只改一人时，按当前保守规则判为“不支持”，同时保留其他命中原因。其余缺失、未知或有风险的项目列为“需人工复核”。校验通过仅表示“可尝试”，无法保证生成效果。标签和判断由人工提供，脚本不做人脸识别、发声者检测或供应商能力查询。
+
+输出保留 `try_list`、`review_list`、`unsupported_list` 和逐镜 `results`。按 `decision` 和 `reason_codes` 做程序判断。默认成功出报告返回 0，`--strict` 遇到复核或不支持时先给报告再返回 6。镜号、模态或结构错误返回 4。参考 `assets/examples/lipsync_example/input.json` 与同目录 `output.md`。
 
 #### 2.7 Prompt 优化诊断契约（`optimize` 子命令）
 

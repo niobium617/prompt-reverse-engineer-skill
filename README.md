@@ -252,6 +252,19 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py compile   --anal
 
 Seedance 模板（`assets/templates/seedance.json`）与 Sora / Runway / Veo 模板**相互独立**，共用视频分镜与 `video_references` 底层契约；Seedance 模型更新只改自己的文件。六种模式、素材角色、参数边界与审查清单见 `references/seedance_rules.md`、`references/model_mappings.md` 5.4 节。
 
+### 口型同步预检（3.7.0）
+
+可直接说“先筛查这批镜头是否适合对口型，列出原因和新配音超长秒数”。用本地人工标注离线分组，无需 API、密钥或生成积分。独立运行预检只需 Python 标准库。
+
+在仓库根目录试跑[三镜样例](prompt-reverse-engineer-skill/assets/examples/lipsync_example/input.json)，查看[预期报告](prompt-reverse-engineer-skill/assets/examples/lipsync_example/output.md)。
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py preflight --analysis prompt-reverse-engineer-skill/assets/examples/lipsync_example/input.json --format md
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py preflight --analysis shots.json --strict -o report.json
+```
+
+样例只含人工标注，配音时长为模拟值。镜头 1 可尝试。镜头 2 被面罩遮挡，无法确认发声者，新音还超出 0.5 秒。镜头 3 双人同框仅改一人，按此规则不支持。标签或时长不确定时交人工复核。实际使用前请按[字段说明第 2.6.2 节](prompt-reverse-engineer-skill/references/prompt_framework.md)替换成实测值。预检不会自动分析人脸、上传媒体或调用生成。JSON 为默认输出，只有 `try_list` 中的镜号可列为候选。严格模式遇到复核或不支持时输出报告并返回 6。
+
 ### 整片时间轴与返修核对（3.6）
 
 同一份视频镜头卡换 Seedance 或 Kling 时，直接复用原卡。需要一条完整视频时使用 `shots --timeline`，不传模型则同时输出这两款。只把 Markdown 的「整片提示词」对应代码块或 JSON 的 `timeline.prompts[].text` 送入生成入口。后面的逐镜稿供审查和单镜返修。若无脚本环境，按各镜秒数累加时间段，只写一次整片时长、画幅与风格，保留运镜与转场，省略空字段。
@@ -412,14 +425,14 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py optimize \
     ├── gen_examples.py                # 从 fixtures 重新生成全部示例（四模态 + 专项 + Prompt 优化，确定性）
     ├── gen_registry.py                # 从模板与 creative-platforms 生成三份注册表（确定性，--check）
     ├── benchmarks.py                  # 基准执行器（结构层自动校验，语义层只标记人工）
-    ├── verify.py                      # 离线端到端验证（89 项断言）
+    ├── verify.py                      # 离线端到端验证（94 项断言）
     └── fixtures/                      # 金标语义分析 JSON（契约测试/字段范例）
 ```
 
 ### 4.2 脚本通用约定
 
 - **统一信封**：`{schema_version, tool, modality, input{source,kind,sha256,size_bytes}, local_features}`
-- **统一退出码**：`0 成功 / 1 用法错误（含无模型支持指定用途） / 2 输入不可读 / 3 下载失败或超过体积上限 / 4 契约错误（解码失败、缺字段、嵌套对象、类型不符、参考图编号冲突、task_type 与 --kind 冲突） / 5 安全阻断`
+- **统一退出码**：`0 成功 / 1 用法错误（含无模型支持指定用途） / 2 输入不可读 / 3 下载失败或超过体积上限 / 4 契约错误（解码失败、缺字段、嵌套对象、类型不符、参考图编号冲突、task_type 与 --kind 冲突） / 5 安全阻断 / 6 严格预检存在待复核或不支持镜头`
 - **确定性幂等**：同输入两次运行输出逐字节一致（固定分桶算法、无时间戳、无随机数、键排序）
 - **无状态**：不写配置文件；视频关键帧写入 `--workdir`（默认仓库 `.tmp/`，安装态回退系统临时目录），路径返回 JSON 供 Agent 读取；stdin/URL 的视频副本分析后删除
 - **输入统一**：本地路径 / `-`(stdin) / `http(s)://` URL 三种形式；URL 仅允许公网 http(s)，私网/回环/链路本地/含凭据地址直接拒绝（退出码 3），重定向逐跳复检，并有 `--max-bytes` 大小上限（文本/场景 32 MiB、图片 64 MiB、视频 512 MiB）
@@ -456,7 +469,7 @@ python tools/benchmarks.py --check
 python tools/benchmarks.py --suite image --check
 ```
 
-89 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
+94 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
 
 | 层 | 覆盖 |
 |---|---|

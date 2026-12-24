@@ -2999,7 +2999,97 @@ def main():
         assert compare_timing(coffee, content, [2], 0)["timing_changes"] == []
         return True, "延后、末镜、原卡总长、小数等长重分配和纯内容修改"
 
+    lip_sample = EXAMPLES / "lipsync_example/input.json"
+
+    def run_lip(cards, *args, modality="video"):
+        path = TMP / "lip.json"
+        path.write_text(json.dumps({"modality": modality, "semantic_analysis": {"shots": cards}}),
+                        encoding="utf-8")
+        return run(compiler + ["preflight", "--analysis", path, *args])
+
+    def lip_card():
+        return json.loads(lip_sample.read_text(encoding="utf-8"))["semantic_analysis"]["shots"][0]
+
+    def lip_examples():
+        cmd = compiler + ["preflight", "--analysis", lip_sample]
+        report = stdout_json(*run(cmd))
+        assert [report[k] for k in ("try_list", "review_list", "unsupported_list")] == [[1], [2], [3]]
+        a, b, c = report["results"]
+        assert a["simulated"] and a["overrun_s"] == 0
+        assert set(b["reason_codes"]) == {"speaker_unclear", "mouth_occluded", "new_overrun"}
+        assert b["overrun_s"] == 0.5 and c["reason_codes"] == ["selective_sync"]
+        assert stdout_json(*run(cmd)) == report
+        rc, out, err = run(cmd + ["--strict"])
+        assert rc == 6 and json.loads(out) == report
+        return True, "三镜分流、模拟标记、复合风险及严格模式"
+
+    def lip_unknowns():
+        fields = ("people_visible", "target_scope", "target_speaker", "visible_speakers",
+                  "frontal", "rapid_cuts", "mouth_occluded", "duration_s",
+                  "original_audio_s", "new_audio_s")
+        cards = []
+        for field in fields:
+            card = lip_card()
+            del card[field]
+            cards.append(card)
+        for patch in (dict(frontal=1), dict(rapid_cuts=0), dict(mouth_occluded="false"),
+                      dict(people_visible=True), dict(target_speaker="UNKNOWN", visible_speakers=["UNKNOWN"]),
+                      dict(visible_speakers=["中央", "左"]), dict(target_scope="all", people_visible=2),
+                      dict(visible_speakers=["右"]), dict(new_audio_s=True), dict(new_audio_s="2"),
+                      dict(original_audio_s=0), dict(new_audio_s=-1), dict(new_audio_s=float("inf")),
+                      dict(new_audio_s=float("nan")), dict(source_out_s=2), dict(original_audio_s=4)):
+            cards.append(dict(lip_card(), **patch))
+        batch = [dict(c, shot_no=i) for i, c in enumerate(cards, 1)]
+        report = stdout_json(*run_lip(batch))
+        assert report["review_list"] == list(range(1, len(batch)+1))
+        assert not report["try_list"]
+        return True, f"{len(cards)} 种缺失、类型异常或冲突均复核"
+
+    def lip_bounds():
+        base = dict(lip_card(), duration_s=0.3, original_audio_s=0.3,
+                    source_in_s=0.1, source_out_s=0.4, new_audio_s=0.3)
+        assert stdout_json(*run_lip([base], "--strict"))["try_list"] == [1]
+        cases = [dict(new_audio_s=0.301), dict(mouth_occluded=True), dict(frontal=False),
+                 dict(rapid_cuts=True), dict(people_visible=2, new_audio_s=0.4)]
+        rows = stdout_json(*run_lip([dict(base, shot_no=i, **patch)
+                                     for i, patch in enumerate(cases, 1)]))["results"]
+        assert rows[0]["overrun_s"] == 0.001
+        assert [r["reason_codes"] for r in rows[:4]] == [
+            ["new_overrun"], ["mouth_occluded"], ["frontal"], ["rapid_cuts"]]
+        assert rows[-1]["decision"] == "unsupported" and rows[-1]["overrun_s"] == 0.1
+        return True, "小数边界、独立遮挡、侧脸、切镜与多重风险"
+
+    def lip_contract():
+        for cards in ([], [None], [{}], [{"shot_no": True}], [{"shot_no": 0}], [lip_card()]*2):
+            assert run_lip(cards)[0] == 4
+        assert run_lip([lip_card()], modality="image")[0] == 4
+        assert run_lip([lip_card()], "-o", TMP / "lip.json")[0] == 1
+        assert run(compiler + ["preflight", "--analysis", "https://example.invalid/input"])[0] == 1
+        path = TMP / "lip.md"
+        rc, _, _ = run_lip([dict(lip_card(), target_speaker="private-data")],
+                           "--format", "md", "--strict", "-o", path)
+        text = path.read_text(encoding="utf-8")
+        assert rc == 6 and "需人工复核" in text and "private-data" not in text
+        return True, "镜号及模态校验、只读保护、离线输入与 Markdown 报告"
+
+    def lip_compatibility():
+        card = dict(lip_card(), target_speaker="private-data", visible_speakers=["private-data"])
+        data = json.loads(lip_sample.read_text(encoding="utf-8"))
+        data["semantic_analysis"]["shots"][0] = card
+        path = TMP / "lip_full.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert stdout_json(*run(compiler + ["ir", "validate", "--analysis", path]))["valid"]
+        result = stdout_json(*run(compiler + ["shots", "--analysis", path, "--timeline"]))
+        prompts = result["timeline"]["prompts"] + [p for s in result["shots"] for p in s["prompts"]]
+        assert all("private-data" not in p["text"] for p in prompts)
+        return True, "IR、逐镜和整片兼容，预检标签不进提示词"
+
     checks = [
+        ("口型预检/样例", lip_examples),
+        ("口型预检/未知", lip_unknowns),
+        ("口型预检/边界", lip_bounds),
+        ("口型预检/契约", lip_contract),
+        ("口型预检/兼容", lip_compatibility),
         ("整片/双模型", timeline_compile),
         ("整片/边界", timeline_bounds),
         ("整片/过滤", timeline_filter),
