@@ -153,8 +153,9 @@ def analyze(text: str):
         re.findall(r"\d+\s*(?:字|词|words|以内|以上|左右|%-100%|％-100％)", text)
     )
 
-    cjk_ratio = cjk_chars / max(total_chars, 1)
-    latin_ratio = latin_letters / max(total_chars, 1)
+    # 排版空白和 CRLF 不应改变文案语种。
+    cjk_ratio = cjk_chars / max(no_space, 1)
+    latin_ratio = latin_letters / max(no_space, 1)
     if cjk_ratio > 0.5:
         language = "CJK"
     elif latin_ratio > 0.5:

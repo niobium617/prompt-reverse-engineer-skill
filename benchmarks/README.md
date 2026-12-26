@@ -1,6 +1,6 @@
 # 基准用例（benchmarks/）
 
-离线、确定性、可重复的回归基准，覆盖图片逆向、视频逆向、镜头复用、工作流解析与跨平台迁移。共 13 例：图片 3、视频 3、镜头复用 3、工作流 2、平台迁移 2。
+离线、确定性、可重复的回归基准，覆盖图片逆向、视频逆向、镜头复用、工作流解析与跨平台迁移。共 14 例：图片 3、视频 3、镜头复用 3、工作流 2、平台迁移 3。
 
 ## 两层分离
 
@@ -35,6 +35,7 @@ benchmarks/
   platform/
     platform-comfy-to-runway.json / .gold.md
     platform-comfy-to-libtv.json / .gold.md
+    platform-comfy-to-updream.json / .gold.md
 ```
 
 ## 运行

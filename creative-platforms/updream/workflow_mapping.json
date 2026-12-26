@@ -1,0 +1,185 @@
+{
+  "schema_version": "1.0",
+  "platform": "updream",
+  "status": "verified",
+  "last_verified": "2026-11-28",
+  "scope": "v1 骨架：依据官方 CLI 文档与官方 CLI Agent Skill（0.2.0）登记画布节点、生成参数与连线语义。网页界面字段名、项目/画布文件格式未公开，统一标 unknown 或需人工确认；不生成、不导入、不导出项目或工作流文件，不调用 CLI/API。",
+  "nodes": [
+    {
+      "unified": "script",
+      "platform": [
+        "文本节点（generate text）",
+        "网页项目/剧本输入"
+      ],
+      "status": "mapped",
+      "confidence": "verified",
+      "note": "官方 CLI 有 generate text 与 text 节点；剧本作为文本内容放入文本节点，具体网页字段需人工确认"
+    },
+    {
+      "unified": "character",
+      "platform": [
+        "文本锚点 + 参考图 / 首帧"
+      ],
+      "status": "partial",
+      "confidence": "manual",
+      "note": "无独立角色节点；用文本锚点与 reference_images/ref_images 约束一致性，平台是否锁定同一角色需人工确认"
+    },
+    {
+      "unified": "storyboard",
+      "platform": [
+        "分镜文本表",
+        "平台技能「剧本转分镜故事板」"
+      ],
+      "status": "partial",
+      "confidence": "manual",
+      "note": "无独立分镜节点；分镜表作为文本内容或平台原生技能产物，字段与落点需人工确认"
+    },
+    {
+      "unified": "text_prompt",
+      "platform": [
+        "文本节点 prompt",
+        "generate image/video 的 --prompt"
+      ],
+      "status": "mapped",
+      "confidence": "verified",
+      "note": "--prompt 即服务端请求字段；长度限制与网页输入框字段名未公开"
+    },
+    {
+      "unified": "image_asset",
+      "platform": [
+        "图片节点（generate image）",
+        "reference_images / 参考图"
+      ],
+      "status": "mapped",
+      "confidence": "verified",
+      "note": "图片参数 ratio/image_resolution/image_quality/num_images/reference_images 已由官方 CLI 列出"
+    },
+    {
+      "unified": "video_model",
+      "platform": [
+        "视频节点（generate video）",
+        "首帧 image / 尾帧 last_image / 参考 ref_images"
+      ],
+      "status": "mapped",
+      "confidence": "verified",
+      "note": "视频参数 duration/resolution/aspect_ratio/generate_type 已由官方 CLI 列出；逐模型可选值需人工确认"
+    },
+    {
+      "unified": "audio",
+      "platform": [
+        "音频节点（generate audio / generate music）"
+      ],
+      "status": "mapped",
+      "confidence": "verified",
+      "note": "TTS 参数 voice_id/speed；音乐参数 lyrics/is_instrumental；音乐结果写回 audio 节点"
+    },
+    {
+      "unified": "editing",
+      "platform": [
+        "网页端智能剪辑"
+      ],
+      "status": "unknown",
+      "confidence": "unverified",
+      "note": "第三方教程提及；本次未取得官方功能文档，CLI 也不提供剪辑命令"
+    },
+    {
+      "unified": "agent_automation",
+      "platform": [
+        "官方 CLI（updream-cli，L4）",
+        "网页端 Agent（未核验）"
+      ],
+      "status": "unknown",
+      "confidence": "verified",
+      "note": "CLI 是平台原生自动化能力，官方文档明确面向 Agent；本 Skill 不安装、不调用、不读取 API Key"
+    },
+    {
+      "unified": "workflow_file",
+      "platform": [],
+      "status": "unknown",
+      "confidence": "unverified",
+      "note": "官方未公开项目/画布文件导入导出格式；不假设存在"
+    },
+    {
+      "unified": "api",
+      "platform": [
+        "UPDream REST API（经官方 CLI 封装）"
+      ],
+      "status": "unknown",
+      "confidence": "verified",
+      "note": "CLI 是后端 REST API 的命令行封装，但未公开独立 REST 文档与第三方鉴权范围；本 Skill 不调用"
+    }
+  ],
+  "category_aliases": {
+    "negative_prompt": ["text_prompt"],
+    "model_loader": ["image_asset", "video_model"],
+    "sampler": ["image_asset", "video_model"],
+    "decode": ["image_asset", "video_model"],
+    "resolution": ["image_asset", "video_model"],
+    "image_output": ["image_asset"],
+    "video_output": ["editing"],
+    "lora": [],
+    "controlnet": [],
+    "upscale": [],
+    "conditioning": []
+  },
+  "edges": [
+    {
+      "from": "script",
+      "to": "character",
+      "status": "manual",
+      "confidence": "manual",
+      "note": "文本剧本 → 角色文本锚点；无官方节点级连线约定"
+    },
+    {
+      "from": "character",
+      "to": "storyboard",
+      "status": "manual",
+      "confidence": "manual",
+      "note": "角色锚点进入分镜表；分镜字段需人工确认"
+    },
+    {
+      "from": "storyboard",
+      "to": "video_model",
+      "status": "manual",
+      "confidence": "manual",
+      "note": "分镜驱动逐镜视频生成；分镜到生成参数的对应需人工确认"
+    },
+    {
+      "from": "image_asset",
+      "to": "video_model",
+      "status": "observed",
+      "confidence": "verified",
+      "note": "官方 CLI 支持视频首帧 image、尾帧 last_image、参考 ref_images；画布连线可只保留关系不注入素材（--reference false）"
+    },
+    {
+      "from": "text_prompt",
+      "to": "image_asset",
+      "status": "observed",
+      "confidence": "verified",
+      "note": "文本节点可作为图片/视频生成的 prompt 来源；连线默认注入，可用 --reference false 关闭"
+    },
+    {
+      "from": "video_model",
+      "to": "editing",
+      "status": "unknown",
+      "confidence": "unverified",
+      "note": "网页端剪辑入口存在与否未取得官方文档"
+    }
+  ],
+  "unmapped": [
+    "网页界面的字段名、输入框与选项标签",
+    "项目/画布文件的导入导出格式",
+    "各模型的可选 ratio/duration/resolution 枚举值",
+    "模型的 operations 与 operation_constraints 具体内容",
+    "网页端 Agent / 3D 预演 / 智能剪辑的参数",
+    "积分价格、会员等级与模型开放范围",
+    "独立 REST API 的端点、鉴权与配额（CLI 之外的第三方接入）"
+  ],
+  "notes": [
+    "本文件是映射资料，不是项目或画布文件；不得据此生成可导入 JSON 或接口调用",
+    "UPDream 官方 CLI 的自动化属于平台原生 L4 能力，不计入本 Skill 能力",
+    "本 Skill 不安装 CLI、不读取或保存 API Key、不发起扣积分生成",
+    "模型与参数以账号内 model list / model get 返回为准，本文件不硬编码全量目录",
+    "若用户已在 UPDream 网页内，平台原生技能可能更直接；本 Skill 提供模型无关的逆向与跨平台映射"
+  ]
+}

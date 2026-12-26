@@ -22,8 +22,10 @@ COMPILER = SKILL / "scripts" / "prompt_compiler.py"
 FIXTURES = REPO / "tools" / "fixtures"
 EXAMPLES = SKILL / "assets" / "examples"
 
-# 示例目录 → 生成参数。所有命令都带 --auto（启发式评分），保证无人工给分也能复现。
+# 评分任务使用 --auto。预检直接读取随安装包分发的标注样例。
 JOBS = [
+    {"dir": "lipsync_example", "command": ["preflight"],
+     "title": "口型同步离线预检", "fixture": "input.json", "bundled": True},
     {
         "dir": "text_example",
         "fixture": "semantic_text.json",
@@ -122,12 +124,17 @@ def render(job):
     cmd = [PYTHON, str(COMPILER), *job["command"]]
     if job.get("source"):
         cmd += ["--file", str(FIXTURES / job["source"])]
-    cmd += ["--analysis", str(FIXTURES / job["fixture"]), "--auto", "--format", "md"]
+    folder = EXAMPLES / job["dir"] if job.get("bundled") else FIXTURES
+    cmd += ["--analysis", str(folder / job["fixture"]), "--format", "md"]
+    if not job.get("bundled"):
+        cmd.append("--auto")
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", errors="replace")[:400]
         raise SystemExit(f"生成 {job['dir']} 失败（退出码 {proc.returncode}）：{detail}")
     body = proc.stdout.decode("utf-8").replace("\r\n", "\n").strip("\n")
+    if job.get("bundled"):
+        return body + "\n"
     # 编译器正文自带一级标题；降为二级，让示例文件只有一个 H1
     if body.startswith("# "):
         body = "## " + body[2:]

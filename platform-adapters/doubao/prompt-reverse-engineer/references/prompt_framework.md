@@ -375,6 +375,24 @@ python scripts/prompt_compiler.py shots --analysis shot.json \
 
 镜头语言词表、证据规则、逐模型写法与完整示例见 `references/shot_reverse_rules.md`。
 
+#### 2.6.2 口型同步预检（可选）
+
+`preflight` 读取本地 UTF-8 JSON，要求 `modality` 为 `video`，`semantic_analysis.shots` 为非空数组。每张卡的 `shot_no` 必须是唯一正整数，允许只筛选部分镜号。可以直接扩展完整镜头卡。只做预检时无需创作字段。使用 `shots` 编译时仍须满足完整卡契约。
+
+| 每镜字段 | 填写方式 |
+|---|---|
+| `people_visible` | 同框人数，整数。只把可明确判断的单人镜头列为候选。 |
+| `visible_speakers` | 当前可见并确认发声者的稳定标签数组，如 `["左侧"]`。无法辨认填 null。 |
+| `target_scope`、`target_speaker` | 指定一人填 `one` 和目标标签。目标须与唯一发声者一致。其他范围需复核。 |
+| `frontal`、`mouth_occluded`、`rapid_cuts` | 正脸、口部遮挡、快速切镜。分别用 JSON 布尔值，未知用 null。通过条件依次为 true、false、false。 |
+| `duration_s`、`original_audio_s`、`new_audio_s` | 镜头长度、选段原音轨覆盖时间、新音频长度。单位秒，均须为有限正数。原音覆盖可含停顿。 |
+| `source_in_s`、`source_out_s` | 可选原片入点和出点，成对提供。入点非负，出点减入点应等于镜头长度。 |
+| `new_audio_basis` | 演练时填 `simulated` 或注明“模拟”。模拟只用于规则验证，正式筛选请替换为实测值。 |
+
+预检假设新音频从镜头起点开始。超长量按新音频减画面时长计算，短于或等于画面时返回 0，无法计算返回 null。原音轨长于镜头也要复核。多人同框并指定只改一人时，按当前保守规则判为“不支持”，同时保留其他命中原因。其余缺失、未知或有风险的项目列为“需人工复核”。校验通过仅表示“可尝试”，无法保证生成效果。标签和判断由人工提供，脚本不做人脸识别、发声者检测或供应商能力查询。
+
+输出保留 `try_list`、`review_list`、`unsupported_list` 和逐镜 `results`。按 `decision` 和 `reason_codes` 做程序判断。默认成功出报告返回 0，`--strict` 遇到复核或不支持时先给报告再返回 6。镜号、模态或结构错误返回 4。参考 `assets/examples/lipsync_example/input.json` 与同目录 `output.md`。
+
 ### 2.7 Prompt 优化诊断契约（`optimize` 子命令）
 
 用于「用户已有 Prompt → 诊断 → 改写 → 重编对比」。输入不是作品而是 Prompt 本身；

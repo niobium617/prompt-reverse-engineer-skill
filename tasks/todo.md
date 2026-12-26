@@ -138,6 +138,12 @@
   - [x] 新增 `prompt_optimize_baseline.txt` 与 `optimize_example`（input.md/output.md），`gen_examples.py` 支持 optimize 作业
   - [x] `verify.py` 新增 1 项（诊断/模态判定/重编对比/安全/幂等），共 74 项
   - [x] README / DEVLOG / VERSION / plugin.json / 豆包产物同步（3.2.0）
+- [x] 庚：UPDream 平台适配（v3.5.0）
+  - [x] 深度调研：官网、CLI 教程、官方 CLI Agent Skill（0.2.0）、技能广场公开目录/详情 API；未核验项单列
+  - [x] 方案：`docs/2026-11-28-updream平台适配方案.md`；定级 L2，CLI 只作人工参考、不调用
+  - [x] `creative-platforms/updream/` 五件套：项目/画布/节点、五类生成参数、连线参考语义、来源与降级
+  - [x] `verify.py` 纳入第 4 平台；新增 `platform-comfy-to-updream` 基准；14 例 / 平台 3；断言仍 83
+  - [x] README / SKILL / creative-platforms README / benchmarks README / RELEASE / VERSION / plugin.json / 豆包产物同步
 - [ ] 戊（可选）：WAV 音频信号、专业软件 L1 说明
 
 ## 镜头逆向复用升级（待评审）
@@ -159,3 +165,36 @@
   - [x] `verify.py` +2（资料边界/变体字段）；`benchmarks --check` 13 例；断言 74 → 83
 - [ ] 阶段 D（P2）：修复闭环并入阶段 4（`diff` 子命令 + 结果回传）
 - [x] 评审待决项确认：版本拆分（A+B→3.3.0、C→3.4.0）、`reuse_mode` 英文枚举、变体轴复用现有枚举、资料卡不进正文
+
+
+## 2026-12-13 雨夜咖啡
+
+Codex 市场清单与技能复制修复，安装检查 4/4，缓存 LibTV 双标志通过。离线排练完成，待原片与三卡，外部生成暂停。见[验证记录](../docs/2026-12-13-雨夜咖啡.md)。
+
+## 2026-12-14 v3.6.0 本地候选
+
+- [x] 复用三卡、整片输出、字段计数及[双模型排练](../docs/rain-coffee/timeline-v3.6.md)。
+- [x] 返修第一步，按镜号对比卡片并检查 failed_shots 范围。
+- [ ] 阶段 D 后续，实片结果与 local_features 对比，人工复核返修效果。待原片、原卡及外部生成授权，当前积分上限为 0。
+
+## 2026-12-20 雨夜咖啡单镜返修
+
+- [x] 检查未授权镜头时间偏移和总长，覆盖提前、延后、隔镜补时与末镜。
+- [x] 隔离安装与离线试做，分开准备新人材料和[主持人核对方法](../docs/rain-coffee/返修验收.md)。
+- [ ] 等首次使用者独立试做，记录实际用时、求助轮次、误改及双稿核对结果。
+
+## 2026-12-20 本机 DSH
+
+- [x] 验证本机安装、桌面菜单、合成卡返修及双稿与编译器一致性。
+- [ ] 排查默认 Windows 工作区模式的 grantWrite 错误，复测一次会话内直接编译。改善桌面首答中卡片与时间变化的区分。真人验证仍待安排。
+
+## 2026-12-24 口型同步预检
+
+- [x] 集成 preflight，完成未知值、时长差、多风险、严格模式与分发包离线验证。见[样例](../prompt-reverse-engineer-skill/assets/examples/lipsync_example/output.md)。
+- [ ] 后续若取得真实配音时长，可复核人工标注与实际效果。本次未生成成片。
+
+## 2026-12-26 [v3.7.0 发布准备](../docs/2026-12-26-v3.7.0-发布说明.md)
+
+- [x] 为固定提交打包、完整性核验与隔离 Codex 安装提供可执行步骤。
+- [ ] 另找首次使用者做独立上手测试，维护者验收不计入真人试用。
+- [ ] 下一轮按接入平台和模型版本评估迁移规则，保留旧模板。

@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "tool": "agent",
+  "modality": "video",
+  "semantic_analysis": {
+    "summary": [
+      "雨夜咖啡排练，非原片"
+    ],
+    "style": "雨夜写实",
+    "aspect_ratio": "9:16",
+    "total_duration": 15,
+    "continuity_notes": "同一只白瓷杯，杯柄朝右，杯底始终压住木桌深色纹路交叉点",
+    "source_note": "仅根据验收条件构造，无原片",
+    "shots": [
+      {
+        "shot_no": 1,
+        "shot_size": "中景",
+        "camera_angle": "平拍",
+        "camera_move": "推",
+        "duration_s": 5,
+        "subject_action": "相机缓慢前移，杯子静止，窗框与杯沿出现视差",
+        "environment": "雨夜咖啡馆窗边木桌",
+        "lighting": "暖色侧光",
+        "color": "窗外冷蓝",
+        "anchors": [
+          "白瓷杯",
+          "朝右杯柄"
+        ],
+        "sound": "雨声",
+        "continuity": "同一只白瓷杯，杯柄朝右，杯底始终压住木桌深色纹路交叉点",
+        "transition": "硬切",
+        "evidence": [
+          "unknown: 原片待核对"
+        ]
+      },
+      {
+        "shot_no": 2,
+        "shot_size": "特写",
+        "camera_angle": "平拍",
+        "camera_move": "固定",
+        "duration_s": 5,
+        "subject_action": "杯沿上方蒸汽升起，玻璃上雨滴下滑",
+        "environment": "雨夜咖啡馆窗边木桌",
+        "lighting": "暖色侧光",
+        "color": "窗外冷蓝",
+        "anchors": [
+          "白瓷杯",
+          "朝右杯柄"
+        ],
+        "sound": "雨声",
+        "continuity": "同一只白瓷杯，杯柄朝右，杯底始终压住木桌深色纹路交叉点",
+        "transition": "硬切",
+        "evidence": [
+          "unknown: 原片待核对"
+        ]
+      },
+      {
+        "shot_no": 3,
+        "shot_size": "近景",
+        "camera_angle": "平拍",
+        "camera_move": "固定",
+        "duration_s": 5,
+        "subject_action": "锁定机位与焦点，杯子静止，只有蒸汽轻动",
+        "environment": "雨夜咖啡馆窗边木桌",
+        "lighting": "暖色侧光",
+        "color": "窗外冷蓝",
+        "anchors": [
+          "白瓷杯",
+          "朝右杯柄"
+        ],
+        "sound": "雨声",
+        "continuity": "同一只白瓷杯，杯柄朝右，杯底始终压住木桌深色纹路交叉点",
+        "transition": "保持到结束",
+        "evidence": [
+          "unknown: 原片待核对"
+        ]
+      }
+    ]
+  }
+}

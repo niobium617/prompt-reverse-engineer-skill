@@ -1,0 +1,13 @@
+{
+  "name": "aps-local",
+  "plugins": [
+    {
+      "name": "prompt-reverse-engineer",
+      "source": {
+        "source": "local",
+        "path": "./prompt-reverse-engineer"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

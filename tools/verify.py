@@ -42,7 +42,7 @@ FIXTURES = REPO / "tools" / "fixtures"
 TMP = REPO / "tools" / ".tmp_verify"
 
 PLATFORMS_DIR = REPO / "creative-platforms"
-PLATFORM_IDS = ("comfyui", "runway", "libtv")
+PLATFORM_IDS = ("comfyui", "runway", "libtv", "updream")
 PLATFORM_FILES = ("platform_rules.md", "capability_map.json", "prompt_mapping.md",
                   "workflow_mapping.json", "sources.md")
 CONFIDENCE_TAGS = ("verified", "unverified", "manual")
@@ -103,6 +103,12 @@ def main():
         lf = data["local_features"]
         assert data["schema_version"] == "1.0" and data["modality"] == "text"
         assert lf["language"] == "CJK"
+        sample = (EXAMPLES / "text_example/input.md").read_text(encoding="utf-8")
+        for sep in ("\n", "\r\n"):
+            variant = TMP / "whitespace.md"
+            variant.write_bytes(("    " + sample.replace("\n", sep)).encode())
+            check_data = stdout_json(*run([PYTHON, SCRIPTS / "analyze_text.py", variant]))
+            assert check_data["local_features"]["language"] == "CJK"
         assert lf["stats"]["paragraph_count"] >= 3
         assert lf["style_signals"]["top_keywords"], "关键词列表为空"
         rc2, out2, _ = run([PYTHON, SCRIPTS / "analyze_text.py",
@@ -334,17 +340,28 @@ def main():
         return True, f"退出码 {rc}"
 
     # ---------------- 4. 安装层 ----------------
+    def install_fixture(target):
+        """隔离安装输出，避免使用工作区里已有的 Codex 联接或缓存。"""
+        root = target / "fixture"
+        (root / "tools").mkdir(parents=True)
+        shutil.copy2(REPO / "tools/install.py", root / "tools/install.py")
+        shutil.copytree(SKILL, root / SKILL.name,
+                        ignore=shutil.ignore_patterns("platforms", "__pycache__", "*.pyc"))
+        shutil.copytree(PLATFORMS_DIR, root / "creative-platforms")
+        codex = Path("platform-adapters/codex")
+        shutil.copytree(REPO / codex, root / codex, ignore=shutil.ignore_patterns("skills"))
+        return root
+
     def install_smoke():
         if os.name != "nt":
             return True, "跳过（junction 冒烟仅适用于 Windows，其他平台请用 --mode copy）"
         target = TMP / "install_target"
         shutil.rmtree(str(target), ignore_errors=True)
-        # 模拟已安装的 Agent 根目录（真实 Codex 必有 config.toml）
+        fixture = install_fixture(target)
         (target / ".claude").mkdir(parents=True, exist_ok=True)
         (target / ".codex").mkdir(parents=True, exist_ok=True)
-        (target / ".codex" / "config.toml").write_text("", encoding="utf-8")
         (target / ".dsh").mkdir(parents=True, exist_ok=True)
-        rc, out, err = run([PYTHON, REPO / "tools" / "install.py",
+        rc, out, err = run([PYTHON, fixture / "tools" / "install.py",
                             "--target-root", target, "--platform", "claude,codex,doubao,deepseek"])
         assert rc == 0, f"首次安装退出码 {rc}，stderr: {decode(err)[:300]}"
         text = decode(out)
@@ -353,23 +370,39 @@ def main():
         assert skills_link.exists(), "claude skills junction 未创建"
         dsh_link = target / ".dsh" / "skills" / "prompt-reverse-engineer"
         assert dsh_link.exists(), "deepseek (~/.dsh/skills) junction 未创建"
-        plugin_skills = (REPO / "platform-adapters" / "codex" /
+        plugin_skills = (fixture / "platform-adapters" / "codex" /
                          "prompt-reverse-engineer" / "skills")
-        assert plugin_skills.exists(), "codex 插件 skills 未物化"
+        assert (plugin_skills / "SKILL.md").is_file()
+        assert (plugin_skills / "platforms/libtv/workflow_mapping.json").is_file()
+        assert plugin_skills.resolve() == plugin_skills.absolute(), "Codex 缓存会跳过联接"
+        manifest = plugin_skills.parents[1] / ".agents/plugins/marketplace.json"
+        entry = json.loads(manifest.read_text(encoding="utf-8"))["plugins"][0]
+        assert (plugin_skills.parents[1] / entry["source"]["path"]).resolve() == plugin_skills.parent.resolve()
         config = target / ".codex" / "config.toml"
         assert config.exists(), "codex config.toml 未创建"
         assert config.read_text(encoding="utf-8").count("# >>> prompt-reverse-engineer >>>") == 1
-        doubao = REPO / "platform-adapters" / "doubao" / "doubao_instruction.md"
+        doubao = fixture / "platform-adapters" / "doubao" / "doubao_instruction.md"
         assert doubao.exists() and "Prompt 逆向工程" in doubao.read_text(encoding="utf-8")
         # 幂等：第二次运行应全部 SKIP，标记块仍只有一次
-        rc2, out2, _ = run([PYTHON, REPO / "tools" / "install.py",
+        rc2, out2, _ = run([PYTHON, fixture / "tools" / "install.py",
                             "--target-root", target, "--platform", "claude,codex,doubao,deepseek"])
         assert rc2 == 0, f"二次安装退出码 {rc2}"
         text2 = decode(out2)
         assert "[SKIP]" in text2, "二次运行应出现 SKIP"
         assert config.read_text(encoding="utf-8").count("# >>> prompt-reverse-engineer >>>") == 1, \
             "标记块重复写入"
-        return True, "junction（claude+deepseek）/注册块/豆包文本/幂等 全部通过"
+        other = target / "second"
+        (other / ".codex").mkdir(parents=True)
+        cfg = other / ".codex/config.toml"
+        cfg.write_bytes(b"# preserve me\n")
+        cmd = [PYTHON, fixture / "tools/install.py", "--platform", "codex", "--target-root", other]
+        assert run(cmd + ["--dry-run"])[0] == 0 and cfg.read_bytes() == b"# preserve me\n"
+        assert run(cmd)[0] == 0
+        assert [p.read_bytes() for p in cfg.parent.glob("config.toml.bak-*")] == [b"# preserve me\n"]
+        changed = cfg.read_bytes().replace(b"platform-adapters", b"previous-path")
+        cfg.write_bytes(changed)
+        assert run(cmd)[0] == 1 and cfg.read_bytes() == changed
+        return True, "junction / 注册块 / 备份 / 旧路径检查 / 豆包 / 幂等通过"
 
     # ---------------- 4.5 豆包上传格式 ----------------
     def doubao_frontmatter():
@@ -1129,7 +1162,7 @@ def main():
                 (PLATFORMS_DIR / pid / "workflow_mapping.json").read_text(encoding="utf-8"))
             assert isinstance(mapping.get("category_aliases"), dict), \
                 f"{pid} workflow_mapping 缺 category_aliases"
-        return True, "IR 规范/SKILL/README 同步；ComfyUI 能力已 verified；三平台别名表齐全"
+        return True, "IR 规范/SKILL/README 同步；ComfyUI 能力已 verified；四平台别名表齐全"
 
     def uncertainty_leak():
         base = json.loads(
@@ -2275,6 +2308,7 @@ def main():
         plugin_path = (REPO / "platform-adapters" / "codex" /
                        "prompt-reverse-engineer" / ".codex-plugin" / "plugin.json")
         plugin = json.loads(plugin_path.read_text(encoding="utf-8"))
+        assert 1 <= len(plugin["interface"]["defaultPrompt"]) <= 3
         models = ("Midjourney", "Stable Diffusion", "FLUX.2", "GPT Image",
                   "Muse Image", "Seedance", "Nano Banana", "GPT-5.5", "DeepSeek",
                   "Sora 2", "Runway", "Veo 3.1", "Kling", "Hailuo", "Vidu", "即梦")
@@ -2465,7 +2499,7 @@ def main():
             for banned in ("可运行", "保证运行"):
                 assert banned not in text, f"{pid} 出现「{banned}」表述"
             assert "需人工确认" in text, f"{pid} 缺少「需人工确认」降级/置信度说明"
-        return True, "三平台五件套齐全；schema/置信度/官方来源闸门通过"
+        return True, "四平台五件套齐全；schema/置信度/官方来源闸门通过"
 
     def platform_registry_gate():
         platform = json.loads(
@@ -2496,7 +2530,7 @@ def main():
             (REPO / "config" / name).read_text(encoding="utf-8")
             for name in ("platform_registry.json", "capability_registry.json"))
         assert "可运行" not in combined and str(REPO.resolve()) not in combined
-        return True, "3 平台过闸门进入注册表；L1-L3；均声明不支持生成/L4；无绝对路径"
+        return True, "4 平台过闸门进入注册表；L1-L3；均声明不支持生成/L4；无绝对路径"
 
     def platform_materialization():
         target = TMP / "install_platforms"
@@ -2535,7 +2569,7 @@ def main():
         for pid in PLATFORM_IDS:
             entry = f"prompt-reverse-engineer/platforms/{pid}/capability_map.json"
             assert entry in names, f"豆包包缺 {entry}"
-        return True, "junction/copy/豆包包均物化 platforms/，三平台资料可读且幂等"
+        return True, "junction/copy/豆包包均物化 platforms/，四平台资料可读且幂等"
 
     def ir_docs():
         spec = (SKILL / "references" / "ir_spec.md").read_text(encoding="utf-8")
@@ -2591,7 +2625,7 @@ def main():
         (target / ".codex").mkdir(parents=True)
         config = target / ".codex" / "config.toml"
         config.write_text("", encoding="utf-8")
-        install_py = REPO / "tools" / "install.py"
+        install_py = install_fixture(target) / "tools" / "install.py"
         probe = TMP / "no_tomllib_probe.py"
         probe.write_text(
             "import runpy, sys\n"
@@ -2761,13 +2795,13 @@ def main():
                 assert len(data["semantic"]["criteria"]) >= 3, \
                     f"{case.name} 语义标准少于 3 条"
         assert counts == {"image": 3, "video": 3, "shot_reuse": 3,
-                          "workflow": 2, "platform": 2}, \
+                          "workflow": 2, "platform": 3}, \
             f"基准用例数量错误：{counts}"
         rc, out, err = run([PYTHON, REPO / "tools" / "benchmarks.py",
                             "--schema-only"])
         assert rc == 0, f"基准契约校验失败：{decode(out)}{decode(err)}"
-        assert "13 例" in decode(out), f"契约输出未报告 13 例：{decode(out)}"
-        return True, ("13 例基准契约合法（图片 3/视频 3/镜头复用 3/工作流 2/平台 2），"
+        assert "14 例" in decode(out), f"契约输出未报告 14 例：{decode(out)}"
+        return True, ("14 例基准契约合法（图片 3/视频 3/镜头复用 3/工作流 2/平台 3），"
                       "均含金标与语义标准")
 
     def optimize_branch():
@@ -2832,8 +2866,8 @@ def main():
         rc, out, err = run([PYTHON, REPO / "tools" / "benchmarks.py", "--check"])
         text = decode(out) + decode(err)
         assert rc == 0, f"基准结构层失败：{text[:800]}"
-        assert "结构层通过 13 / 13" in text, f"结构层未全部通过：{text[-500:]}"
-        assert text.count("[PASS]") == 13, "结构层 PASS 数不是 13"
+        assert "结构层通过 14 / 14" in text, f"结构层未全部通过：{text[-500:]}"
+        assert text.count("[PASS]") == 14, "结构层 PASS 数不是 14"
         assert "[MANUAL]" in text, "未提示语义层需人工评分"
         rc, out, err = run([PYTHON, REPO / "tools" / "benchmarks.py",
                             "--suite", "image", "--check"])
@@ -2843,10 +2877,237 @@ def main():
                             "--suite", "shot_reuse", "--check"])
         assert rc == 0 and decode(out).count("[PASS]") == 3, \
             "镜头复用套件结构层未通过 3 例"
-        return True, ("13 例结构层全部通过；语义层标记为人工评分；"
+        return True, ("14 例结构层全部通过；语义层标记为人工评分；"
                       "图片 3 例与镜头复用 3 例套件通过")
 
+    coffee = REPO / "docs/rain-coffee/draft.json"
+    compiler = [PYTHON, SCRIPTS / "prompt_compiler.py"]
+
+    def coffee_case(name, mutate):
+        data = json.loads(coffee.read_text(encoding="utf-8"))
+        mutate(data["semantic_analysis"])
+        path = TMP / ("coffee_" + name + ".json")
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def timeline_compile():
+        cmd = compiler + ["shots", "--analysis", coffee, "--timeline"]
+        data = stdout_json(*run(cmd))
+        timeline = data["timeline"]
+        assert [s["range"] for s in timeline["segments"]] == ["0–5 秒", "5–10 秒", "10–15 秒"]
+        assert [p["model"] for p in timeline["prompts"]] == ["seedance", "kling"]
+        for p in timeline["prompts"]:
+            assert p["text"].count("生成一条 15 秒") == 1 and "生成 5 秒" not in p["text"]
+            assert p["text"].count("木桌深色纹路交叉点") == 1
+            assert len(p["deduplicated_fields"]) == 3 and p["omitted_count"] == 12
+            assert "【镜头】焦段" not in p["text"] and "【首帧】" not in p["text"]
+            assert all(row["card"]["subject_action"] in p["text"] for row in data["shots"])
+            single = stdout_json(*run(cmd + ["--models", p["model"]]))
+            assert single["timeline"]["prompts"] == [p]
+        rc, out, err = run(cmd + ["--format", "md"])
+        assert rc == 0 and decode(out).count("生成一条 15 秒") == 2
+        return True, "双模型时间轴、独立编译一致、Markdown 与空字段"
+
+    def timeline_bounds():
+        def decimal_case(s):
+            s["total_duration"] = 0.6
+            for shot, seconds in zip(s["shots"], (0.1, 0.2, 0.3)):
+                shot["duration_s"] = seconds
+            s["shots"][0]["focus"] = "杯沿"
+        cmd = compiler + ["shots", "--timeline", "--analysis"]
+        data = stdout_json(*run(cmd + [coffee_case("decimal", decimal_case)]))
+        assert data["timeline"]["segments"][2]["range"] == "0.3–0.6 秒"
+        assert "【镜头】焦点 杯沿" in data["shots"][0]["prompts"][1]["text"]
+        for total in (15.1, "NaN", "Infinity", True):
+            path = coffee_case("bad", lambda s: s.update(total_duration=total))
+            assert run(cmd + [path])[0] == 4
+        assert run(cmd + [coffee, "--models", "veo"])[0] == 1
+        assert run(cmd + [FIXTURES / "semantic_shot_reverse_image.json"])[0] == 1
+        return True, "小数秒、部分焦点、非法时长与不支持的组合"
+
+    def timeline_filter():
+        path = coffee_case("filter", lambda s: s.update(
+            sound_plan="rm -rf /", character_profile=["审查专用标记"]))
+        cmd = compiler + ["shots", "--analysis", path, "--timeline"]
+        assert run(cmd)[0] == 5
+        data = stdout_json(*run(cmd + ["--sanitize"]))
+        for p in data["timeline"]["prompts"]:
+            assert p["filter"]["blocked"] and "[已过滤]" in p["text"]
+            assert "审查专用标记" not in p["text"]
+        return True, "整片专属字段过滤、净化与资料隔离"
+
+    def shot_diff():
+        after = coffee_case("repair", lambda s: s["shots"][1].update(focus="杯沿"))
+        cmd = compiler + ["diff", "--before", coffee, "--after", after]
+        result = stdout_json(*run(cmd))
+        assert result["changed_field_count"] == 1 and result["unchanged_cards"] == [1, 3]
+        feedback = TMP / "feedback.json"
+        for ids, expected in [([2], 0), ([1], 4), ([2, 2], 4), ([4], 4), ([True], 4)]:
+            feedback.write_text(json.dumps({"failed_shots": ids}), encoding="utf-8")
+            rc, out, err = run(cmd + ["--feedback", feedback])
+            assert rc == expected
+            if ids == [1] and type(ids[0]) is int:
+                report = json.loads(out)
+                assert report["pending"] == [1] and report["outside_scope"] == [2]
+        return True, "局部修改、越界、漏改、重复和无效反馈"
+
+    def coffee_timing(name, seconds, total=15):
+        def update(s):
+            s["total_duration"] = total
+            for card, duration in zip(s["shots"], seconds):
+                card["duration_s"] = duration
+        return coffee_case(name, update)
+
+    def compare_timing(before, after, failed, expected):
+        cmd = compiler + ["diff", "--before", before, "--after", after]
+        if failed is not None:
+            feedback = TMP / "timing-feedback.json"
+            feedback.write_text(json.dumps({"failed_shots": failed}), encoding="utf-8")
+            cmd += ["--feedback", feedback]
+        rc, out, err = run(cmd)
+        assert rc == expected, (rc, decode(out), decode(err))
+        data = json.loads(out)
+        if failed is not None:
+            assert data["scope_ok"] == (expected == 0)
+        return data
+
+    def timing_scope():
+        drift = coffee_timing("early", [4.8, 5, 5])
+        report = compare_timing(coffee, drift, [1], 4)
+        assert report["outside_scope"] == [2, 3] and report["unchanged_cards"] == [2, 3]
+        assert report["pending"] == [] and report["changed_field_count"] == 1
+        assert report["duration_mismatches"] == {"after": {"actual_s": 14.8, "declared_s": 15}}
+        changes = report["timing_changes"]
+        assert [x["shot_no"] for x in changes] == [1, 2, 3]
+        assert changes[1]["before"] == {"start_s": 5, "end_s": 10}
+        assert changes[1]["after"] == {"start_s": 4.8, "end_s": 9.8}
+        assert [x["start_delta_s"] for x in changes] == [0, -0.2, -0.2]
+        assert [x["end_delta_s"] for x in changes] == [-0.2] * 3
+        info = compare_timing(coffee, drift, None, 0)
+        assert "scope_ok" not in info and info["timing_changes"] == changes
+        # 总长正确，仍不能让两个获准返修镜头之间的镜头平移。
+        balanced = coffee_timing("balanced", [4.8, 5, 5.2])
+        info = compare_timing(coffee, balanced, [1, 3], 4)
+        assert info["outside_scope"] == [2] and info["duration_mismatches"] == {}
+        info = compare_timing(coffee, balanced, [1, 2, 3], 4)
+        assert info["pending"] == [2]  # 被动平移不是主动返修
+        return True, "提前 0.2 秒、隔镜补时、被动平移与无反馈报告"
+
+    def timing_totals():
+        late = coffee_timing("late", [5, 5.2, 5])
+        info = compare_timing(coffee, late, [2], 4)
+        assert info["outside_scope"] == [3]
+        assert info["timing_changes"][-1]["start_delta_s"] == 0.2
+        tail = coffee_timing("tail", [5, 5, 4.8])
+        info = compare_timing(coffee, tail, [3], 4)
+        assert info["outside_scope"] == [] and "after" in info["duration_mismatches"]
+        assert "before" in compare_timing(tail, coffee, [3], 4)["duration_mismatches"]
+        decimal = coffee_timing("split", [0.1, 0.2, 0.3], 0.6)
+        fixed = coffee_timing("redistribute", [0.2, 0.1, 0.3], 0.6)
+        info = compare_timing(decimal, fixed, [1, 2], 0)
+        assert [x["shot_no"] for x in info["timing_changes"]] == [1, 2]
+        assert info["outside_scope"] == [] and info["duration_mismatches"] == {}
+        content = coffee_case("content", lambda s: s["shots"][1].update(focus="杯沿"))
+        assert compare_timing(coffee, content, [2], 0)["timing_changes"] == []
+        return True, "延后、末镜、原卡总长、小数等长重分配和纯内容修改"
+
+    lip_sample = EXAMPLES / "lipsync_example/input.json"
+
+    def run_lip(cards, *args, modality="video"):
+        path = TMP / "lip.json"
+        path.write_text(json.dumps({"modality": modality, "semantic_analysis": {"shots": cards}}),
+                        encoding="utf-8")
+        return run(compiler + ["preflight", "--analysis", path, *args])
+
+    def lip_card():
+        return json.loads(lip_sample.read_text(encoding="utf-8"))["semantic_analysis"]["shots"][0]
+
+    def lip_examples():
+        cmd = compiler + ["preflight", "--analysis", lip_sample]
+        report = stdout_json(*run(cmd))
+        assert [report[k] for k in ("try_list", "review_list", "unsupported_list")] == [[1], [2], [3]]
+        a, b, c = report["results"]
+        assert a["simulated"] and a["overrun_s"] == 0
+        assert set(b["reason_codes"]) == {"speaker_unclear", "mouth_occluded", "new_overrun"}
+        assert b["overrun_s"] == 0.5 and c["reason_codes"] == ["selective_sync"]
+        assert stdout_json(*run(cmd)) == report
+        rc, out, err = run(cmd + ["--strict"])
+        assert rc == 6 and json.loads(out) == report
+        return True, "三镜分流、模拟标记、复合风险及严格模式"
+
+    def lip_unknowns():
+        fields = ("people_visible", "target_scope", "target_speaker", "visible_speakers",
+                  "frontal", "rapid_cuts", "mouth_occluded", "duration_s",
+                  "original_audio_s", "new_audio_s")
+        cards = []
+        for field in fields:
+            card = lip_card()
+            del card[field]
+            cards.append(card)
+        for patch in (dict(frontal=1), dict(rapid_cuts=0), dict(mouth_occluded="false"),
+                      dict(people_visible=True), dict(target_speaker="UNKNOWN", visible_speakers=["UNKNOWN"]),
+                      dict(visible_speakers=["中央", "左"]), dict(target_scope="all", people_visible=2),
+                      dict(visible_speakers=["右"]), dict(new_audio_s=True), dict(new_audio_s="2"),
+                      dict(original_audio_s=0), dict(new_audio_s=-1), dict(new_audio_s=float("inf")),
+                      dict(new_audio_s=float("nan")), dict(source_out_s=2), dict(original_audio_s=4)):
+            cards.append(dict(lip_card(), **patch))
+        batch = [dict(c, shot_no=i) for i, c in enumerate(cards, 1)]
+        report = stdout_json(*run_lip(batch))
+        assert report["review_list"] == list(range(1, len(batch)+1))
+        assert not report["try_list"]
+        return True, f"{len(cards)} 种缺失、类型异常或冲突均复核"
+
+    def lip_bounds():
+        base = dict(lip_card(), duration_s=0.3, original_audio_s=0.3,
+                    source_in_s=0.1, source_out_s=0.4, new_audio_s=0.3)
+        assert stdout_json(*run_lip([base], "--strict"))["try_list"] == [1]
+        cases = [dict(new_audio_s=0.301), dict(mouth_occluded=True), dict(frontal=False),
+                 dict(rapid_cuts=True), dict(people_visible=2, new_audio_s=0.4)]
+        rows = stdout_json(*run_lip([dict(base, shot_no=i, **patch)
+                                     for i, patch in enumerate(cases, 1)]))["results"]
+        assert rows[0]["overrun_s"] == 0.001
+        assert [r["reason_codes"] for r in rows[:4]] == [
+            ["new_overrun"], ["mouth_occluded"], ["frontal"], ["rapid_cuts"]]
+        assert rows[-1]["decision"] == "unsupported" and rows[-1]["overrun_s"] == 0.1
+        return True, "小数边界、独立遮挡、侧脸、切镜与多重风险"
+
+    def lip_contract():
+        for cards in ([], [None], [{}], [{"shot_no": True}], [{"shot_no": 0}], [lip_card()]*2):
+            assert run_lip(cards)[0] == 4
+        assert run_lip([lip_card()], modality="image")[0] == 4
+        assert run_lip([lip_card()], "-o", TMP / "lip.json")[0] == 1
+        assert run(compiler + ["preflight", "--analysis", "https://example.invalid/input"])[0] == 1
+        path = TMP / "lip.md"
+        rc, _, _ = run_lip([dict(lip_card(), target_speaker="private-data")],
+                           "--format", "md", "--strict", "-o", path)
+        text = path.read_text(encoding="utf-8")
+        assert rc == 6 and "需人工复核" in text and "private-data" not in text
+        return True, "镜号及模态校验、只读保护、离线输入与 Markdown 报告"
+
+    def lip_compatibility():
+        card = dict(lip_card(), target_speaker="private-data", visible_speakers=["private-data"])
+        data = json.loads(lip_sample.read_text(encoding="utf-8"))
+        data["semantic_analysis"]["shots"][0] = card
+        path = TMP / "lip_full.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert stdout_json(*run(compiler + ["ir", "validate", "--analysis", path]))["valid"]
+        result = stdout_json(*run(compiler + ["shots", "--analysis", path, "--timeline"]))
+        prompts = result["timeline"]["prompts"] + [p for s in result["shots"] for p in s["prompts"]]
+        assert all("private-data" not in p["text"] for p in prompts)
+        return True, "IR、逐镜和整片兼容，预检标签不进提示词"
+
     checks = [
+        ("口型预检/样例", lip_examples),
+        ("口型预检/未知", lip_unknowns),
+        ("口型预检/边界", lip_bounds),
+        ("口型预检/契约", lip_contract),
+        ("口型预检/兼容", lip_compatibility),
+        ("整片/双模型", timeline_compile),
+        ("整片/边界", timeline_bounds),
+        ("整片/过滤", timeline_filter),
+        ("整片/返修范围", shot_diff),
+        ("整片/返修时间越界", timing_scope),
+        ("整片/返修总时长", timing_totals),
         ("单元层/analyze_text", unit_text),
         ("单元层/analyze_image", unit_image),
         ("单元层/analyze_video", unit_video),

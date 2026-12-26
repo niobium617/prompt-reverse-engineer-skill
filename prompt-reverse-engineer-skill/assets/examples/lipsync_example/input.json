@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0",
+  "tool": "agent",
+  "modality": "video",
+  "semantic_analysis": {
+    "summary": [
+      "三个独立预检片段，仅为适配镜头卡结构汇总时长"
+    ],
+    "style": "纪实",
+    "aspect_ratio": "混合画幅，逐镜独立预检",
+    "total_duration": 7.5,
+    "shots": [
+      {
+        "shot_no": 1,
+        "shot_size": "近景",
+        "camera_angle": "平拍",
+        "camera_move": "固定",
+        "duration_s": 2.5,
+        "subject_action": "正面讲话，提起口罩放在脸旁，唇线仍可见",
+        "environment": "室内墙灯旁",
+        "lighting": "室内照明",
+        "color": "彩色",
+        "anchors": [
+          "深色西装"
+        ],
+        "sound": "原片音轨",
+        "continuity": "独立测试片段",
+        "source_id": "biden",
+        "source_in_s": 0.25,
+        "source_out_s": 2.75,
+        "decoded_frames": 60,
+        "people_visible": 1,
+        "visible_speakers": [
+          "中央"
+        ],
+        "mouth_occluded": false,
+        "target_speaker": "中央",
+        "target_scope": "one",
+        "frontal": true,
+        "rapid_cuts": false,
+        "original_audio_s": 2.5,
+        "new_audio_s": 2.4,
+        "new_audio_basis": "模拟时长，未录制配音",
+        "evidence": [
+          "observed: 正面讲话，提起口罩放在脸旁，唇线仍可见"
+        ]
+      },
+      {
+        "shot_no": 2,
+        "shot_size": "中景",
+        "camera_angle": "平拍",
+        "camera_move": "固定",
+        "duration_s": 3,
+        "subject_action": "佩戴并调整深色面罩，无法确认口部动作",
+        "environment": "室内旗帜前",
+        "lighting": "室内照明",
+        "color": "彩色",
+        "anchors": [
+          "面罩"
+        ],
+        "sound": "原片音轨",
+        "continuity": "独立测试片段",
+        "source_id": "cdc",
+        "source_in_s": 37,
+        "source_out_s": 40,
+        "decoded_frames": 90,
+        "people_visible": 1,
+        "visible_speakers": [],
+        "mouth_occluded": true,
+        "target_speaker": "中央",
+        "target_scope": "one",
+        "frontal": true,
+        "rapid_cuts": false,
+        "original_audio_s": 3,
+        "new_audio_s": 3.5,
+        "new_audio_basis": "模拟时长，未录制配音",
+        "evidence": [
+          "observed: 佩戴并调整深色面罩，无法确认口部动作"
+        ]
+      },
+      {
+        "shot_no": 3,
+        "shot_size": "中景",
+        "camera_angle": "平拍",
+        "camera_move": "固定",
+        "duration_s": 2,
+        "subject_action": "左侧持麦讲话，右侧同框，要求只修改左侧",
+        "environment": "空间站舱内",
+        "lighting": "室内照明",
+        "color": "彩色",
+        "anchors": [
+          "手持麦克风"
+        ],
+        "sound": "原片音轨",
+        "continuity": "独立测试片段",
+        "source_id": "nasa",
+        "source_in_s": 2,
+        "source_out_s": 4,
+        "decoded_frames": 60,
+        "people_visible": 2,
+        "visible_speakers": [
+          "左侧"
+        ],
+        "mouth_occluded": false,
+        "target_speaker": "左侧",
+        "target_scope": "one",
+        "frontal": true,
+        "rapid_cuts": false,
+        "original_audio_s": 2,
+        "new_audio_s": 2,
+        "new_audio_basis": "模拟时长，未录制配音",
+        "evidence": [
+          "observed: 左侧持麦讲话，右侧同框"
+        ]
+      }
+    ]
+  }
+}
