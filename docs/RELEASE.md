@@ -21,23 +21,12 @@
 - [ ] `docs/DEVLOG.md` 补发布条目（摘要/变更/验证/回滚/脱敏）
 - [ ] 走分支 + PR，CI 全绿后 squash 合入 `main`
 
-## 2. 打 tag 与 Release
+## 2. 固定版本与发布
 
-```bash
-# 网络可用时：annotated tag（推荐，tag 对象带发布说明）
-git checkout main && git pull
-git tag -a vX.Y.Z -m "vX.Y.Z: <一句话摘要>"
-git push origin vX.Y.Z
-
-# git 协议不可达时（本机曾出现）：由 GitHub API 建 tag + Release
-gh release create vX.Y.Z --target main \
-  --title "vX.Y.Z" --notes-file docs/<YYYY-MM-DD>-vX.Y.Z-发布说明.md
-```
-
-- [ ] tag 指向 `main` 的发布提交
-- [ ] Release notes 含：新增能力、破坏性变更（无则写“无”）、验证方式、升级步骤
-- [ ] 更新 GitHub 仓库描述（十六模型、五平台）
-- [ ] 发布后核对：`gh release view vX.Y.Z`、`gh api repos/<owner>/<repo> --jq .description`
+1. CI 全绿后合并 PR，记录实际 main 提交。以 Git 完整提交号运行 `python tools/build_release.py --commit <SHA> --out dist`。从提交树打包，不读取工作区改动。
+2. 在另一个空目录重建并核对两个 ZIP 的 SHA-256。改动一份测试副本的一个字节，按 README 校验，必须失败。不得执行被篡改的副本。
+3. 在空 Codex 配置中逐条执行 README。记录 CLI 版本和退出码，核对 skills/list、映射及编译输出。将实测记录与生成的校验清单放入 Release。维护者自检与独立用户测试分别记录。
+4. 在已验证的 main 提交上建立版本标签。核对标签的实际提交与包内 SOURCE.json，一致后发布完整 ZIP、.zip.sha256 和安装记录，并回读发布资产。完整性检查无法替代代码审计。
 
 ## 3. 发布后
 
@@ -49,8 +38,8 @@ gh release create vX.Y.Z --target main \
 
 | 版本 | 日期 | 要点 |
 |---|---|---|
-| v3.7.0（本地候选） | 2026-12-24 | 口型同步离线预检、逐镜风险与时间差、严格模式、三镜样例和 5 组新检查。 |
-| v3.6.0（本地候选） | 2026-12-14 | Seedance / Kling 整片时间轴、空字段清理、镜头卡差异与反馈范围校验。 |
+| [v3.7.0](2026-12-26-v3.7.0-发布说明.md) | 2026-12-26 | 固定提交安装包与 Codex 自检。 口型同步离线预检、逐镜风险与时间差、严格模式、三镜样例和 5 组新检查。 |
+| v3.6.0（并入 3.7.0） | 2026-12-14 | Seedance / Kling 整片时间轴、空字段清理、镜头卡差异与反馈范围校验。 |
 | v3.5.0 | 2026-11-28 | 新增 UPDream（哔哩哔哩）创作平台 L2 适配：项目/画布节点/生成参数五件套、官方 CLI 只作人工参考不调用、网页字段与项目文件格式标未核验；基准新增 `platform-comfy-to-updream`，共 14 例（平台 3）；注册表 4 平台；83 项断言 |
 | v3.4.0 | 2026-11-21 | 阶段 C：连续性资料 `character_profile` / `scene_profile` / `style_profile`（只进 `profile_notes` 与审查参考，不进 Prompt 正文）；变体说明与延续七项对齐；变体基准 `shot-variant`；83 项断言、13 例基准 |
 | v3.3.0 | 2026-11-21 | 阶段 A+B：镜头复用计划（`reuse_mode` 五模式、四栏 `manifest`、复用模式必填校验、审查清单 6→9、冲突只警告、旧输出逐字节不变）；`analyze_video.py` 变化曲线、变化帧加密（`shot_NN_change_M.jpg`）、边界保护与 `--max-keyframes`；81 项断言、12 例基准 |

@@ -1,5 +1,7 @@
 # Prompt Reverse Engineer — 多模态 Prompt 逆向工程 Skill
 
+[下载 v3.7.0 完整安装包与校验值](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.7.0) · [安装与验收](#二快速开始) · [发布说明](docs/2026-12-26-v3.7.0-发布说明.md)
+
 > **把任何优秀作品 → 逆向拆解 → 还原为可复用的专业 Prompt**
 >
 > 支持 **Claude Code / Cursor / Codex / DeepSeek Harness / 豆包** 五大平台 · **文本 / 图片 / 视频 / 剧本小说 / ComfyUI 工作流** 多模态输入 · **Midjourney V8.2 / Stable Diffusion 3.5 / FLUX.2 / GPT Image 2.5 / Muse Image 1.0 / 即梦 5.0 / Nano Banana Pro / GPT-5.5·Claude 5.5 / DeepSeek V4.1 Flash / Seedance 2.5 / Sora 2 / Runway Gen-4.5 / Veo 3.1 / Kling 4.0 / Hailuo 3 / Vidu Q3** 多模型格式输出 · 附**百分制六维加权质量评分**（剧本可逐场景生成图片/视频提示词，实拍素材可逐镜反推镜头 Prompt，ComfyUI 工作流可只读拆解并出跨平台兼容报告，已写好的 Prompt 可诊断、改写并给出前后评分对比）
@@ -116,11 +118,56 @@
 | 依赖 | 用途 | 必需性 |
 |---|---|---|
 | Python 3.10+ | 运行分析/编译脚本 | 脚本模式必需 |
-| opencv-python、pillow、numpy | 图片/视频信号提取 | 脚本模式必需 |
+| opencv-python、pillow、numpy | 图片/视频信号提取 | 仅分析媒体时需要 |
 
 > 纯指令降级模式（豆包粘贴版）无任何依赖。安装依赖：`pip install opencv-python pillow numpy`（URL 下载用标准库 `urllib`，无需额外包）
 
 ### 2.2 安装（五平台）
+
+#### Codex 首次安装与验收
+
+需要 Python 3.10+ 和支持 `plugin add`、`app-server` 的 Codex CLI。下面的 Windows PowerShell 命令只用 Python 标准库。预检和样例编译不调用生成模型。
+
+1. 从[固定版本发布页](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.7.0)下载同名完整 ZIP 和 `.zip.sha256` 到空目录，在该目录打开 PowerShell。先核实仓库所有者、版本和 Release 正文里的 SHA-256。不要用 GitHub 自动生成的 Source code 包配这份校验值。哈希匹配只证明字节一致，仍需信任来源并审查代码。
+
+```powershell
+$zip = 'prompt-reverse-engineer-v3.7.0.zip'
+$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
+if ($expected -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 校验失败，停止安装' }
+$expected
+```
+
+2. 确认上一步的输出也与发布页正文一致后解压。包内 `SOURCE.json` 提供源码提交及 Git 树，须与发布记录一致。保留解压目录供本地市场使用。
+
+```powershell
+Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
+Set-Location prompt-reverse-engineer-v3.7.0
+Get-Content SOURCE.json
+```
+
+3. **隔离试装**时先运行下段，只在当前 PowerShell 会话使用全新的配置，关闭该窗口即可退出。**日常安装**跳过下段，使用已有 Codex 配置目录。脚本优先读取 `CODEX_HOME`，未设置时使用用户目录下的 `.codex`。若目录不存在，请先创建。
+
+```powershell
+$env:CODEX_HOME = (New-Item -ItemType Directory -Path ../codex-clean -ErrorAction Stop).FullName
+```
+
+4. 逐条运行，任何一步退出码非零都先停止。检查预览中的配置位置，确认后再安装。已有配置首次写入前会在旁边备份，备份可能含敏感内容，请勿分享。
+
+```powershell
+python -B tools/install.py --platform codex --dry-run
+python -B tools/install.py --platform codex
+codex plugin add prompt-reverse-engineer@aps-local
+codex plugin list
+python -B tools/check_codex.py
+```
+
+应显示 `installed, enabled` 和 `3.7.0`。验收脚本通过 Codex 的 `skills/list` 确认已启用的技能和缓存位置，再从缓存解析随包的 ComfyUI 样例、自动加载 LibTV 映射并编译电动牙刷文案。预期看到 `loaded=true mapping_loaded=true nodes=1/7/3` 和 `compile OK gpt4_claude replicate`。这是安装自检，未测试真人独立上手或实际成片。新会话使用与安装时相同的配置目录。
+
+**升级与回滚**　每个版本解压到独立目录。若旧配置指向其他版本，先备份 config.toml，仅修改 `[marketplaces.aps-local]` 下的 source 为新版目录的 `platform-adapters/codex` 绝对路径，保留原有引号，再执行第 4 步。同目录更新技能副本时，先备份改动，第二条命令追加 `--force`。回滚时恢复原有市场路径和备份，重新添加旧版并核对版本。若首次安装后希望移除，在相同配置下执行 `codex plugin remove prompt-reverse-engineer@aps-local` 并检查本地市场配置。
+
+#### 其他安装方式
+
+
 
 ```bash
 # 预览安装动作（不执行任何写操作）
@@ -132,20 +179,9 @@ python tools/install.py
 
 - **Claude Code** → 安装到 `~/.claude/skills/prompt-reverse-engineer`
 - **Cursor** → 安装到 `~/.cursor/skills/prompt-reverse-engineer`
-- **Codex** → 注册本地插件市场到 `~/.codex/config.toml`
+- **Codex** → 注册本地插件市场，仍须执行上方第 4 步的添加与验收命令
 - **DeepSeek Harness** → 安装到 `~/.dsh/skills/prompt-reverse-engineer`（格式与 Claude Code 的 SKILL.md bundle 兼容，无需改写；宿主模型 `deepseek-flash` = V4.1 Flash，1M 上下文 + 原生视觉输入）
 - **豆包（桌面版）** → 直接上传 `platform-adapters/doubao/prompt-reverse-engineer.zip`（内含标准 SKILL.md + scripts + references + assets + platforms）
-
-**Codex 首次安装**（本地 CLI 支持 plugin add 时）。先确保用户目录下已有 .codex 文件夹。仅安装 Codex 时执行以下命令。已运行上方全平台安装的用户从第三行开始。
-
-```powershell
-python tools/install.py --platform codex --dry-run
-python tools/install.py --platform codex
-codex plugin add prompt-reverse-engineer@aps-local
-codex plugin list
-```
-
-确认显示 installed, enabled 后重开会话。Codex 缓存会跳过目录联接，因此安装器为它单独复制技能和平台资料。旧版联接或更新副本时，先备份本地改动，第二行加 --force 后重新添加插件。参见[雨夜咖啡离线验证](docs/2026-12-13-雨夜咖啡.md)。
 
 其他目录型 Agent 在 Windows 默认使用 **junction 联接**安装（技能目录只放联接点，实体留在仓库内，更新仓库即自动生效，无需管理员权限）；可用 `--mode copy` 切换为物理复制。
 
@@ -421,6 +457,8 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py optimize \
 │   └── todo.md                        # 分阶段任务清单
 ├── VERSION                            # 版本单一源（codex plugin.json 与之对齐）
 └── tools/
+    ├── build_release.py               # 从固定 Git 提交生成完整安装包与校验清单
+    ├── check_codex.py                 # 发现已安装技能并验证平台映射和编译
     ├── install.py                     # 一键安装（junction/copy，幂等，--dry-run）
     ├── gen_examples.py                # 从 fixtures 重新生成全部示例（四模态 + 专项 + Prompt 优化，确定性）
     ├── gen_registry.py                # 从模板与 creative-platforms 生成三份注册表（确定性，--check）

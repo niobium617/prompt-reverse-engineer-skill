@@ -391,7 +391,18 @@ def main():
         assert "[SKIP]" in text2, "二次运行应出现 SKIP"
         assert config.read_text(encoding="utf-8").count("# >>> prompt-reverse-engineer >>>") == 1, \
             "标记块重复写入"
-        return True, "junction（claude+deepseek）/注册块/豆包文本/幂等 全部通过"
+        other = target / "second"
+        (other / ".codex").mkdir(parents=True)
+        cfg = other / ".codex/config.toml"
+        cfg.write_bytes(b"# preserve me\n")
+        cmd = [PYTHON, fixture / "tools/install.py", "--platform", "codex", "--target-root", other]
+        assert run(cmd + ["--dry-run"])[0] == 0 and cfg.read_bytes() == b"# preserve me\n"
+        assert run(cmd)[0] == 0
+        assert [p.read_bytes() for p in cfg.parent.glob("config.toml.bak-*")] == [b"# preserve me\n"]
+        changed = cfg.read_bytes().replace(b"platform-adapters", b"previous-path")
+        cfg.write_bytes(changed)
+        assert run(cmd)[0] == 1 and cfg.read_bytes() == changed
+        return True, "junction / 注册块 / 备份 / 旧路径检查 / 豆包 / 幂等通过"
 
     # ---------------- 4.5 豆包上传格式 ----------------
     def doubao_frontmatter():
@@ -2297,6 +2308,7 @@ def main():
         plugin_path = (REPO / "platform-adapters" / "codex" /
                        "prompt-reverse-engineer" / ".codex-plugin" / "plugin.json")
         plugin = json.loads(plugin_path.read_text(encoding="utf-8"))
+        assert 1 <= len(plugin["interface"]["defaultPrompt"]) <= 3
         models = ("Midjourney", "Stable Diffusion", "FLUX.2", "GPT Image",
                   "Muse Image", "Seedance", "Nano Banana", "GPT-5.5", "DeepSeek",
                   "Sora 2", "Runway", "Veo 3.1", "Kling", "Hailuo", "Vidu", "即梦")

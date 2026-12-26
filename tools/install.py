@@ -28,6 +28,7 @@ import argparse
 import os
 import shutil
 import subprocess
+import tempfile
 import sys
 from pathlib import Path
 
@@ -72,7 +73,7 @@ def agent_roots(target_root):
             "deepseek": base / ".dsh",
         }
     return {"claude": home() / ".claude", "cursor": home() / ".cursor",
-            "codex": home() / ".codex", "deepseek": home() / ".dsh"}
+            "codex": Path(os.environ.get("CODEX_HOME") or home() / ".codex"), "deepseek": home() / ".dsh"}
 
 
 def is_junction(path: Path) -> bool:
@@ -280,9 +281,6 @@ def install_codex(mode, target_root, dry_run, force, actions):
         actions.append(("skip", "codex", f"{config_path} 不存在（未安装 Codex），仅物化插件目录"))
         return
     text = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
-    if MARKER_BEGIN in text:
-        actions.append(("skip", "codex", "config.toml 已含注册块，跳过"))
-        return
     try:
         import tomllib  # Python 3.11+
     except (ModuleNotFoundError, ImportError):
@@ -296,19 +294,40 @@ def install_codex(mode, target_root, dry_run, force, actions):
         except Exception as exc:
             actions.append(("error", "codex", f"config.toml 解析失败，不修改：{exc}"))
             return
+    source_line = "source = " + "'" * 3 + str(CODEX_MARKET) + "'" * 3
     block = (
         f"\n{MARKER_BEGIN}\n"
         "[marketplaces.aps-local]\n"
         'last_updated = "2026-11-05T00:00:00Z"\n'
         "source_type = \"local\"\n"
-        f"source = '''{CODEX_MARKET}'''\n\n"
+        f"{source_line}\n\n"
         '[plugins."prompt-reverse-engineer@aps-local"]\n'
         "enabled = true\n"
         f"{MARKER_END}\n"
     )
+    if MARKER_BEGIN in text:
+        managed = text.split(MARKER_BEGIN, 1)[1].partition(MARKER_END)
+        if not managed[1] or source_line not in managed[0].splitlines():
+            actions.append(("error", "codex", "旧注册块不完整或指向其他安装目录，请按 README 升级"))
+        else:
+            actions.append(("skip", "codex", "config.toml 已含注册块，跳过"))
+        return
+    if tomllib is not None:
+        try:
+            tomllib.loads(text + block)
+        except ValueError:
+            actions.append(("error", "codex", "config.toml 注册冲突，保持原配置"))
+            return
+    elif "[marketplaces.aps-local]" in text or "prompt-reverse-engineer@aps-local" in text:
+        actions.append(("error", "codex", "检测到已有注册，请先检查 config.toml"))
+        return
     if dry_run:
         actions.append(("ok", "codex", f"将向 {config_path} 追加注册块（dry-run 未写入）"))
     else:
+        if config_path.exists():
+            with tempfile.NamedTemporaryFile(dir=root, prefix="config.toml.bak-", delete=False) as backup:
+                backup.write(config_path.read_bytes())
+            actions.append(("ok", "codex", f"已备份配置到 {backup.name}，请勿分享"))
         with open(config_path, "a", encoding="utf-8") as fh:
             fh.write(block)
         actions.append(("ok", "codex", f"已向 {config_path} 追加注册块"))
