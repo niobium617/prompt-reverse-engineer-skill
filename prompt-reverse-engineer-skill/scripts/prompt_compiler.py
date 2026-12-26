@@ -27,7 +27,9 @@ TASK_KINDS 映射到用途（kind）；compile/all 也可用 --kind 显式选择
         4 契约错误(缺字段/坏评分/嵌套对象/类型不符/编号冲突) / 5 安全阻断
 """
 import argparse
+from copy import deepcopy
 import math
+from uuid import uuid4
 from decimal import Decimal
 import hashlib
 import json
@@ -3572,9 +3574,78 @@ def build_timeline(program, cards, models, registry):
             "unsupported": None}
 
 
-def cmd_diff(args):
+def diff_brief(report, left, right):
+    """只用已校验的卡和差异报告生成短答，避免在聊天里复算或猜测成片。"""
+    def numbers(items):
+        text = "、".join(map(str, items[:6]))
+        return text if len(items) <= 6 else f"{text} 等 {len(items)} 个"
+
+    def sec(value):
+        return format(Decimal(str(value)).normalize(), "f")
+
+    status = report.get("scope_ok")
+    lines = [{True: "返修范围通过。", False: "返修范围未通过。",
+              None: "仅比较差异。未提供反馈，未判定返修范围。"}[status]]
+    labels = {"subject_action": "画面动作", "duration_s": "时长", "camera_move": "运镜",
+              "shot_size": "景别", "camera_angle": "机位", "sound": "声音", "focus": "焦点",
+              "lighting": "光照", "environment": "环境", "transition": "转场", "color": "色彩"}
+    edits = report["changed_shots"]
+    touched = {e["shot_no"] for e in edits}
+    video = "timing_changes" in report
+    if report["program_fields"]:
+        lines.append(f"全局设置改了 {len(report['program_fields'])} 项，请对照原稿。")
+    if not edits:
+        lines.append("没有直接修改镜头卡。")
+    for edit in edits[:4]:
+        n = edit["shot_no"]
+        fields = edit["fields"]
+        names = [labels.get(k, k if k in SHOT_STRING_FIELDS + SHOT_LIST_FIELDS else "其他字段")
+                 for k in fields[:4]]
+        if video and "duration_s" in fields[:4]:
+            names[fields.index("duration_s")] = (
+                f"时长（{sec(left[n - 1]['duration_s'])} 秒 → {sec(right[n - 1]['duration_s'])} 秒）")
+        more = f"等 {len(fields)} 项" if len(fields) > 4 else ""
+        lines.append(f"直接修改了第 {n} 镜的{'、'.join(names)}{more}。")
+    if len(edits) > 4:
+        lines.append(f"另有 {len(edits)-4} 张镜头卡被修改，详见完整报告。")
+    if video:
+        changes = report["timing_changes"]
+        if not changes:
+            lines.append("时间变化 0 镜，所有切点不变。")
+        else:
+            lines.append(f"时间变化共 {len(changes)} 镜，涉及第 {numbers([c['shot_no'] for c in changes])} 镜。")
+            shifted = [c for c in changes if c["shot_no"] not in touched]
+            for c in shifted[:3]:
+                a, b, delta = c["before"], c["after"], c["start_delta_s"]
+                direction = "提前" if delta < 0 else "延后"
+                lines.append(f"第 {c['shot_no']} 镜卡片未改，整体{direction} {sec(abs(delta))} 秒"
+                             f"（{sec(a['start_s'])}–{sec(a['end_s'])} 秒 → "
+                             f"{sec(b['start_s'])}–{sec(b['end_s'])} 秒）。")
+            if len(shifted) > 3:
+                lines.append(f"另有 {len(shifted)-3} 镜被带动，详见完整报告。")
+        for key, name in (("before", "原稿"), ("after", "新稿")):
+            mismatch = report["duration_mismatches"].get(key)
+            if mismatch:
+                lines.append(f"{name}总长 {sec(mismatch['actual_s'])} 秒，应为 {sec(mismatch['declared_s'])} 秒。")
+            elif key == "after":
+                lines.append(f"新稿总长 {sec(shot_intervals(right)[-1][1])} 秒，与声明相符。")
+    if report.get("outside_scope"):
+        outside = report["outside_scope"]
+        lines.append(f"第 {numbers(outside)} 镜超出返修范围。")
+        if video and not touched.intersection(outside) and not report["duration_mismatches"].get("before"):
+            durations = [e["shot_no"] for e in edits if "duration_s" in e["fields"]]
+            if len(durations) == 1:
+                n = durations[0]
+                lines.append(f"请把第 {n} 镜恢复为 {sec(left[n - 1]['duration_s'])} 秒，再核对。")
+            else:
+                lines.append(f"请检查第 {numbers(durations)} 镜的时长，保留其他镜头的原切点。")
+    if report.get("pending"):
+        lines.append(f"第 {numbers(report['pending'])} 镜尚未完成，请修改画面或提示词内容。")
+    return "\n".join(lines)
+
+
+def compare_cards(old, new, feedback):
     """按镜号比较两份镜头卡，反馈仅作返修范围约束，不注入提示词。"""
-    old, new = [load_analysis(path) for path in (args.before, args.after)]
     if old["modality"] != new["modality"] or new["modality"] not in ("video", "image"):
         die("diff 需要两份同模态的视频或图片镜头卡", 4)
     previous, current = old["semantic_analysis"], new["semantic_analysis"]
@@ -3616,8 +3687,7 @@ def cmd_diff(args):
                 mismatches[label] = {"declared_s": float(declared), "actual_s": float(actual)}
         report["timing_changes"] = timing_changes
         report["duration_mismatches"] = mismatches
-    if args.feedback:
-        feedback = load_json(args.feedback, "反馈")
+    if feedback is not None:
         failed = feedback.get("failed_shots") if isinstance(feedback, dict) else None
         if (not isinstance(failed, list) or
                 any(type(n) is not int or n not in numbers for n in failed) or
@@ -3632,6 +3702,24 @@ def cmd_diff(args):
         content_changes = {e["shot_no"] for e in edits if rendered.intersection(e["fields"])}
         report["pending"] = sorted(allowed - content_changes)
         report["scope_ok"] = not (report["outside_scope"] or report["pending"] or fields or mismatches)
+    return report, left, right
+
+
+def cmd_diff(args):
+    old, new = [load_analysis(path) for path in (args.before, args.after)]
+    feedback = load_json(args.feedback, "反馈") if args.feedback else None
+    if args.feedback and feedback is None:
+        die("反馈应为含 failed_shots 的对象", 4)
+    report, left, right = compare_cards(old, new, feedback)
+    fields = report["program_fields"]
+    mismatches = report.get("duration_mismatches", {})
+    if args.brief:
+        if args.output:
+            emit(report, args.output)
+        print(diff_brief(report, left, right))
+        if report.get("scope_ok") is False:
+            sys.exit(4)
+        return
     emit(report, args.output)
     if report.get("scope_ok") is False:
         reasons = []
@@ -3645,6 +3733,51 @@ def cmd_diff(args):
             name = "原卡" if key == "before" else "返修卡"
             reasons.append(f"{name}合计 {item['actual_s']} 秒，应为 {item['declared_s']} 秒")
         die("返修范围需要复核：" + "；".join(reasons), 4)
+
+
+def repair_action(source, shot, action):
+    """从一份原卡派生新稿。全部校验、编译通过后才在当前工作区新建结果目录。"""
+    original = load_analysis(source)
+    if original["modality"] != "video":
+        die("单镜动作返修需要视频镜头卡", 4)
+    cards = validate_shots(original["semantic_analysis"], "video")
+    if type(shot) is not int or not 1 <= shot <= len(cards):
+        die(f"请指定 1 到 {len(cards)} 之间的镜号", 4)
+    if not isinstance(action, str) or not action.strip() or len(action) > 1000 or len(action.splitlines()) != 1:
+        die("请提供一行完整的画面动作，最多 1000 字", 4)
+    action = action.strip()
+    if action == cards[shot - 1].get("subject_action", "").strip():
+        die("新动作和原稿相同，未生成重复稿", 4)
+    revised = deepcopy(original)
+    semantic = revised["semantic_analysis"]
+    semantic["shots"][shot - 1]["subject_action"] = action
+    feedback = {"failed_shots": [shot]}
+    report, left, right = compare_cards(original, revised, feedback)
+    if (not report["scope_ok"] or report["timing_changes"] or
+            report["changed_shots"] != [{"shot_no": shot, "fields": ["subject_action"]}]):
+        die(diff_brief(report, left, right), 4)
+    registry = load_registry(DEFAULT_TEMPLATE_DIR)
+    if not all(m in registry for m in TIMELINE_MODELS):
+        die("缺少 Seedance 或 Kling 模板，未生成交付稿", 4)
+    program = {k: semantic[k] for k in PROGRAM_STRING_FIELDS if _has_value(semantic, k)}
+    timeline = build_timeline(program, right, TIMELINE_MODELS, registry)
+    for prompt in timeline["prompts"]:
+        if prompt["filter"]["blocked"] or prompt["filter"]["injection_flags"]:
+            die("提示词未通过安全检查，请检查原稿和新动作", 5)
+        if action not in prompt["text"]:
+            die("新动作没有完整写入提示词，请复核动作和模板", 4)
+    # Windows 上 mkdtemp 的 0700 私有目录会丢掉 DSH 工作区继承的写入标识。
+    # 使用普通新目录，继承工作区权限；名称冲突时拒绝覆盖。
+    folder = Path("repair-" + uuid4().hex[:12])
+    folder.mkdir()
+    for name, value in (("revised", revised), ("feedback", feedback), ("diff", report), ("timeline", timeline)):
+        (folder / (name + ".json")).write_text(
+            json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    for prompt in timeline["prompts"]:
+        (folder / (prompt["model"] + ".txt")).write_text(prompt["text"] + "\n", encoding="utf-8")
+    return (diff_brief(report, left, right) + f"\n第 {shot} 镜新动作：{action}\n"
+            f"原稿已保留。请打开 {folder.name}/seedance.txt 和 {folder.name}/kling.txt。"
+            "同目录含 revised.json、feedback.json、diff.json、timeline.json。")
 
 
 # 口型同步预检只使用人工标注。允许缺少创作字段的部分镜头卡独立筛查。
@@ -4720,10 +4853,17 @@ def main():
     preflight.add_argument("--format", choices=("json", "md"), default="json")
     preflight.add_argument("--strict", action="store_true", help="存在复核或不支持镜头时输出报告并退出 6")
     preflight.add_argument("-o", "--output")
+    p_repair = sub.add_parser("repair", help="只改一镜画面动作，核对范围并生成两份整片稿")
+    p_repair.add_argument("--analysis", default="draft.json")
+    p_repair.add_argument("--shot", type=int, required=True)
+    p_repair.add_argument("--action", required=True, help="替换后的完整动作，含需保留的细节")
+
     p_diff = sub.add_parser("diff", help="比较前后镜头卡，可按反馈核对返修范围")
     p_diff.add_argument("--before", required=True)
     p_diff.add_argument("--after", required=True)
     p_diff.add_argument("--feedback", help="JSON 文件，含 failed_shots 镜号列表")
+    p_diff.add_argument("--brief", action="store_true",
+                        help="在终端显示中文核对结果，可同时用 -o 保存完整 JSON")
     p_diff.add_argument("-o", "--output")
     p_shots.add_argument("--timeline", action="store_true",
                          help="额外生成整片时间轴，默认 Seedance 和 Kling")
@@ -4783,6 +4923,11 @@ def main():
             die("预检输入应为 UTF-8 JSON", 4)
         except OSError as exc:
             die(f"无法访问预检文件：{exc}", 2)
+    elif args.command == "repair":
+        try:
+            print(repair_action(args.analysis, args.shot, args.action))
+        except (OSError, UnicodeError) as exc:
+            die(f"读写失败，请检查原稿和工作区，勿交付未完成的目录。{exc}", 2)
     elif args.command == "diff":
         cmd_diff(args)
     elif args.command == "shots":
