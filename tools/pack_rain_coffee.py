@@ -26,6 +26,8 @@ def main():
     with ZipFile(output, "x", compression=ZIP_DEFLATED) as z:
         z.write(CASE / "新人试做.txt", "先读我.txt")
         z.write(CASE / "trial.py", "check.py")
+        launcher = (CASE / "核对返修.cmd").read_text(encoding="utf-8")
+        z.writestr("核对返修.cmd", launcher.replace("\n", "\r\n").encode("utf-8"))
         z.writestr("repair.json", json.dumps(candidate, ensure_ascii=False, indent=2) + "\n")
         z.writestr("source/draft.json", draft)
         z.writestr("source/feedback.json", '{"failed_shots":[2]}\n')

@@ -303,13 +303,23 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py preflight --anal
 
 ### 整片时间轴与返修核对（3.6）
 
+**想改一镜动作**，把含 `draft.json` 的文件夹作为 DSH 工作区，用一句话说清镜号和动作，例如「只改《雨夜咖啡》第二镜，蒸汽先向右弯再慢慢散开，保留雨滴和所有切点，给我 Seedance 和 Kling 两份整片文字稿。」原稿会保留，结果在新的 `repair-` 文件夹。详见[默认权限与后台 MCP 验证](platform-adapters/deepseek/README.md#单镜动作返修)。
+
+**在 DSH 里直接问**「帮我核对这次返修。原稿是 draft.json，候选稿是 repair.json，允许改动的镜号在 feedback.json。哪一镜改了，哪一镜被带动了？」可在开头加 `/prompt-reverse-engineer`。只核对时优先使用只读会话，保留原稿。
+
+```bash
+python -B -X utf8 prompt-reverse-engineer-skill/scripts/prompt_compiler.py diff --before draft.json --after repair.json --feedback feedback.json --brief
+```
+
+`--brief` 显示中文结论，带 `-o diff.json` 可另存完整报告。不带 `--brief` 仍输出原有 JSON。未提供反馈时只列差异。若 DSH 提示 `grantWrite` 或 `Win32 5`，说明该次编译器未启动。可在只读会话重新核对，使用《雨夜咖啡》试做包时也可在本机双击「核对返修.cmd」。无需更改系统权限。
+
 同一份视频镜头卡换 Seedance 或 Kling 时，直接复用原卡。需要一条完整视频时使用 `shots --timeline`，不传模型则同时输出这两款。只把 Markdown 的「整片提示词」对应代码块或 JSON 的 `timeline.prompts[].text` 送入生成入口。后面的逐镜稿供审查和单镜返修。若无脚本环境，按各镜秒数累加时间段，只写一次整片时长、画幅与风格，保留运镜与转场，省略空字段。
 
 总秒数必须与镜头秒数之和相等。各镜的动作节奏沿用镜内时间。保留明确的转场，不自行补硬切。遇到不支持的模型组合时分别运行普通逐镜命令。检查 `filter` 和注入标记，确认平台入口的时长、画幅、素材与切点控制。`unsupported: null` 表示尚未核实。省略字段数按镜号和字段计，编译自动处理量不能换算成人工工时。
 
 局部返修时先保留原卡，复制后仅修改失败镜头。将盲评失败镜号写为 `{"failed_shots":[2]}`，再运行 `prompt_compiler.py diff --before 原卡.json --after 返修.json --feedback 反馈.json`。两版须同模态、镜号对应且数量一致。视频返修还会按秒累加两版时间轴。反馈范围外的镜头必须保持原起止时间，两版的逐镜时长之和都须严格等于各自声明的总时长。若只改动作，请保留原时长。多镜调整须在允许范围内补足时长，不能挪动中间未获准的镜头。全局变化、越界、漏改或总时长不符均返回 4。
 
-报告中 `unchanged_cards` 只说明卡片字段相同。`timing_changes` 列出移动前后的起止秒数及差值，负值表示提前。`outside_scope` 同时包含字段越界和时间越界。`duration_mismatches` 标明原卡或返修卡的总时长问题。被前镜带着移动的镜头仍需实际返修。程序按字段计数，数组按一个字段计。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
+报告中 `unchanged_cards` 只说明卡片字段相同。`timing_changes` 列出移动前后的起止秒数及差值，负值表示提前。`outside_scope` 同时包含字段越界和时间越界。`duration_mismatches` 标明原卡或返修卡的总时长问题。若前镜调整导致未指定镜头平移，优先修正前镜时长。被动平移不能算作完成该镜的返修。程序按字段计数，数组按一个字段计。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
 
 在仓库根目录离线复现[雨夜咖啡排练](docs/2026-12-13-雨夜咖啡.md)，示例卡为合成数据。查看[两款模型的整片输出](docs/rain-coffee/timeline-v3.6.md)。
 
@@ -463,7 +473,7 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py optimize \
     ├── gen_examples.py                # 从 fixtures 重新生成全部示例（四模态 + 专项 + Prompt 优化，确定性）
     ├── gen_registry.py                # 从模板与 creative-platforms 生成三份注册表（确定性，--check）
     ├── benchmarks.py                  # 基准执行器（结构层自动校验，语义层只标记人工）
-    ├── verify.py                      # 离线端到端验证（94 项断言）
+    ├── verify.py                      # 离线端到端验证（98 项断言）
     └── fixtures/                      # 金标语义分析 JSON（契约测试/字段范例）
 ```
 
@@ -507,7 +517,7 @@ python tools/benchmarks.py --check
 python tools/benchmarks.py --suite image --check
 ```
 
-94 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
+98 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
 
 | 层 | 覆盖 |
 |---|---|

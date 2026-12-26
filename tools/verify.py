@@ -2971,6 +2971,131 @@ def main():
             assert data["scope_ok"] == (expected == 0)
         return data
 
+    def repair_brief():
+        feedback = TMP / "brief-feedback.json"
+        feedback.write_text('{"failed_shots":[2]}', encoding="utf-8")
+        output = TMP / "brief-report.json"
+        def check_brief(after, code):
+            cmd = compiler + ["diff", "--before", coffee, "--after", after, "--feedback", feedback]
+            rc, out, err = run(cmd + ["--brief", "-o", output])
+            assert rc == code and not err, (rc, decode(err))
+            base, raw, _ = run(cmd)
+            assert base == code and json.loads(raw) == json.loads(output.read_bytes())
+            assert len(out) < 8192
+            return decode(out)
+
+        early = coffee_timing("brief-early", [5, 4.8, 5])
+        text = check_brief(early, 4)
+        assert "第 2 镜的时长" in text and "时间变化共 2 镜" in text
+        assert "第 3 镜卡片未改，整体提前 0.2 秒" in text
+        assert "14.8 秒，应为 15 秒" in text and "把第 2 镜恢复为 5 秒" in text
+        assert "整体延后 0.2 秒" in check_brief(coffee_timing("brief-late", [5, 5.2, 5]), 4)
+        assert "尚未完成" in check_brief(coffee, 4)
+        fixed = coffee_case("brief-fixed", lambda s: s["shots"][1].update(subject_action="蒸汽弯向右侧"))
+        text = check_brief(fixed, 0)
+        assert "范围通过" in text and "第 2 镜的画面动作" in text
+        assert "时间变化 0 镜" in text and "总长 15 秒" in text and "提前" not in text
+        feedback.write_text('{"failed_shots":[1,3]}', encoding="utf-8")
+        balanced = check_brief(coffee_timing("brief-balanced", [4.8, 5, 5.2]), 4)
+        assert "第 2 镜卡片未改" in balanced and "第 1、3 镜的时长" in balanced
+        assert "第 2 镜超出返修范围" in balanced and "总长 15 秒" in balanced
+        image = FIXTURES / "semantic_shot_reverse_image.json"
+        rc, out, _ = run(compiler + ["diff", "--before", image, "--after", image, "--brief"])
+        assert rc == 0 and "未判定" in decode(out) and "时间变化" not in decode(out)
+        return True, "直接编辑、被动平移和修正分开提示，保留 JSON 与退出码"
+
+    def repair_once():
+        working = TMP / "动作返修"
+        working.mkdir()
+        draft = working / "draft.json"
+        draft.write_bytes(coffee.read_bytes())
+        action = "杯沿蒸汽先向右弯，再慢慢散开，玻璃上雨滴下滑"
+        cmd = compiler + ["repair", "--shot", "2", "--action"]
+
+        def execute(command, expected):
+            p = subprocess.run(command, cwd=working, capture_output=True, timeout=30)
+            assert p.returncode == expected, (p.returncode, decode(p.stderr))
+
+        original = json.loads(coffee.read_bytes())
+        old = original["semantic_analysis"]["shots"][1]["subject_action"]
+        for bad, rc in (("", 4), (old, 4), ("rm -rf /", 5)):
+            execute(cmd + [bad], rc)
+        assert not list(working.glob("repair-*"))
+        execute(cmd + [action], 0)
+        result, = working.glob("repair-*")
+        assert draft.read_bytes() == coffee.read_bytes()
+        card = json.loads((result / "revised.json").read_bytes())
+        assert card["semantic_analysis"]["shots"][1]["subject_action"] == action
+        card["semantic_analysis"]["shots"][1]["subject_action"] = old
+        assert card == original
+        diff = stdout_json(*run(compiler + ["diff", "--before", draft, "--after", result / "revised.json",
+                                           "--feedback", result / "feedback.json"]))
+        assert diff == json.loads((result / "diff.json").read_bytes()) and diff["scope_ok"]
+        expected = stdout_json(*run(compiler + ["shots", "--analysis", result / "revised.json",
+                                               "--timeline"]))["timeline"]
+        assert expected == json.loads((result / "timeline.json").read_bytes())
+        for prompt in expected["prompts"]:
+            assert (result / (prompt["model"] + ".txt")).read_text(encoding="utf-8") == prompt["text"] + "\n"
+        execute(cmd + [action], 0)
+        assert len(list(working.glob("repair-*"))) == 2
+        return True, "保留原稿、双稿同源、重复不覆盖、空动作及拦截项不交付"
+
+    def mcp_repair():
+        folder = TMP / "MCP 返修"
+        folder.mkdir()
+        (folder / "draft.json").write_bytes(coffee.read_bytes())
+        server = REPO / "platform-adapters/deepseek/repair_mcp.py"
+        action = {"shot": 2, "action": "杯口蒸汽向右弯，雨滴下滑"}
+        requests = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"},
+        ]
+        for i, args in enumerate([dict(action, path="../other"), dict(action, shot=True),
+                                  dict(action, shot=4), action], 3):
+            requests.append({"id": i, "method": "tools/call",
+                             "params": {"name": "repair_action", "arguments": args}})
+        frames = "".join(json.dumps(dict(r, jsonrpc="2.0")) + "\n" for r in requests)
+        p = subprocess.run([PYTHON, "-I", "-B", "-X", "utf8", server], cwd=folder,
+                           input=frames.encode(), capture_output=True, timeout=30)
+        assert p.returncode == 0, decode(p.stderr)
+        replies = [json.loads(line) for line in p.stdout.splitlines()]
+        assert [r["id"] for r in replies] == list(range(1, 7))
+        assert [t["name"] for t in replies[1]["result"]["tools"]] == ["repair_action"]
+        assert [r["result"]["isError"] for r in replies[2:]] == [True, True, True, False]
+        result, = folder.glob("repair-*")
+        assert json.loads((result / "diff.json").read_bytes())["scope_ok"]
+        return True, "stdio 握手、限定接口、拒绝传路径与非法镜号、单次交付"
+
+    def trial_package():
+        from zipfile import ZipFile
+        package = TMP / "coffee-trial.zip"
+        folder = TMP / "新人 试做"
+        rc, _, err = run([PYTHON, REPO / "tools/pack_rain_coffee.py", "--output", package])
+        assert rc == 0, decode(err)
+        with ZipFile(package) as z:
+            assert "核对返修.cmd" in z.namelist() and "先读我.txt" in z.namelist()
+            z.extractall(folder)
+        def attempt(code):
+            old = set(folder.glob("result-*"))
+            rc, out, err = run([PYTHON, "-I", folder / "check.py"])
+            assert rc == code, (rc, decode(out), decode(err))
+            result, = set(folder.glob("result-*")) - old
+            assert all((result / name).exists() == (code == 0)
+                       for name in ("seedance.txt", "kling.txt", "timeline.json"))
+            report = json.loads((result / "diff.json").read_bytes())
+            return decode(out), report
+        text, report = attempt(4)
+        assert "提前 0.2 秒" in text and report["outside_scope"] == [3]
+        candidate = folder / "repair.json"
+        candidate.write_bytes(coffee.read_bytes())
+        assert "尚未完成" in attempt(4)[0]
+        data = json.loads(coffee.read_bytes())
+        data["semantic_analysis"]["shots"][1]["subject_action"] = "蒸汽向右弯后散开，玻璃上雨滴下滑"
+        candidate.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        text, report = attempt(0)
+        assert "返修范围通过" in text and report["timing_changes"] == []
+        return True, "试用包首次越界、恢复后漏改、仅改动作，结果按轮隔离"
+
     def timing_scope():
         drift = coffee_timing("early", [4.8, 5, 5])
         report = compare_timing(coffee, drift, [1], 4)
@@ -3108,6 +3233,10 @@ def main():
         ("整片/返修范围", shot_diff),
         ("整片/返修时间越界", timing_scope),
         ("整片/返修总时长", timing_totals),
+        ("整片/返修简报", repair_brief),
+        ("整片/新人试做", trial_package),
+        ("整片/单镜动作交付", repair_once),
+        ("整片/MCP 单镜返修", mcp_repair),
         ("单元层/analyze_text", unit_text),
         ("单元层/analyze_image", unit_image),
         ("单元层/analyze_video", unit_video),

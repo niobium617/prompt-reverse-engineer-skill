@@ -19,22 +19,14 @@ def run(*args):
 def main():
     attempt = Path(mkdtemp(prefix="result-", dir=ROOT))
     print(f"本轮文件在 {attempt.name} 文件夹。")
+    report_path = attempt / "diff.json"
     diff = run("diff", "--before", "source/draft.json", "--after", "repair.json",
-               "--feedback", "source/feedback.json")
-    if diff.stdout:
-        (attempt / "diff.json").write_text(diff.stdout, encoding="utf-8")
+               "--feedback", "source/feedback.json", "--brief", "-o", report_path)
     if diff.returncode:
-        print(diff.stderr.strip())
-        if diff.stdout:
-            report = json.loads(diff.stdout)
-            for change in report["timing_changes"]:
-                if change["shot_no"] in report["outside_scope"]:
-                    a, b = change["before"], change["after"]
-                    print(f"镜头 {change['shot_no']} 从 {a['start_s']:g}–{a['end_s']:g} 秒"
-                          f"变成 {b['start_s']:g}–{b['end_s']:g} 秒。")
+        print((diff.stdout or diff.stderr).strip())
         print("本轮未生成提示词。请检查 repair.json 后重试。")
         return diff.returncode
-    report = json.loads(diff.stdout)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
     if report["changed_shots"] != [{"shot_no": 2, "fields": ["subject_action"]}]:
         print("练习要求只改变镜头 2 的 subject_action，请对照原稿。")
         return 4
@@ -49,7 +41,8 @@ def main():
     (attempt / "timeline.json").write_text(result.stdout, encoding="utf-8")
     for p in timeline["prompts"]:
         (attempt / (p["model"] + ".txt")).write_text(p["text"] + "\n", encoding="utf-8")
-    print("返修范围通过。", " / ".join(s["range"] for s in timeline["segments"]))
+    print(diff.stdout.strip())
+    print(" / ".join(s["range"] for s in timeline["segments"]))
     print("请打开 seedance.txt 和 kling.txt 核对动作与时间。")
     return 0
 

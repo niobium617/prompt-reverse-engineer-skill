@@ -7,7 +7,7 @@
 
 - [ ] `VERSION` 递增（语义化版本；当前值见 `VERSION`）
 - [ ] `plugin.json` 的 `version` 同步
-- [ ] `python tools/verify.py` 全绿（当前 94 项，无网络、无 API）
+- [ ] `python tools/verify.py` 全绿（当前 98 项，无网络、无 API）
 - [ ] `python tools/benchmarks.py --check` 结构层 14 / 14 通过，语义层输出 `[MANUAL]`（当前 14 例）
 - [ ] `python tools/benchmarks.py --suite image --check` 单套件可独立执行
 - [ ] `python tools/gen_examples.py --check` 四模态 + Muse / Seedance / 镜头反推 / 镜头复用 / Prompt 优化示例逐字节一致

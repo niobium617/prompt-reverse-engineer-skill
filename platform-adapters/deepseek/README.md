@@ -81,3 +81,17 @@ python tools/install.py --platform deepseek
 ## 使用
 
 在 DeepSeek Harness 会话中通过 `/prompt-reverse-engineer` 斜杠命令显式调用，或让模型按 `SKILL.md` 的 description 自动触发。`references`/`scripts`/`assets` 资源由 harness 按 bundle 基底指引提供给模型，`scripts/` 中的 Python 分析脚本可在宿主环境直接运行（依赖见技能 SKILL.md 第 6 节）。
+
+## 单镜动作返修
+
+在 DSH 里打开已有视频原稿 `draft.json` 所在的工作区，输入一句话即可提出修改。例如「只改第二镜，蒸汽先向右弯再慢慢散开，保留玻璃上滑落的雨滴、其他镜头和全部切点，给我 Seedance 和 Kling 整片文字稿。」需要指定技能时，在句首加 `/prompt-reverse-engineer`。
+
+核对成功后，在新建的 `repair-` 目录打开 `seedance.txt` 和 `kling.txt`。`revised.json` 是新稿，`diff.json` 记录差异，`feedback.json` 标明本轮允许修改的镜号，`timeline.json` 保存整片时间轴。工具不改原稿。多镜、时长或其他字段的编辑不适用此快捷入口。
+
+### 维护者接入
+
+本仓库的 [repair_mcp.py](repair_mcp.py) 仅提供 stdio 工具 `repair_action`，输入是正整数 `shot` 和一行完整的 `action`。它只认当前工作区根目录的普通文件 `draft.json`，不接收命令、输入路径或输出路径。服务通过相对位置加载仓库编译器，需保留源码目录结构。没有此工具时，技能可用编译器 `repair` 子命令完成相同检查。
+
+本次实测通过桌面版自带 CLI 运行独立 headless 会话，使用单次 `--patch` 挂载 `@deepseek-ai/dsh-mcp-client`，serverName 取 `aps`，工作目录固定到本次原稿所在目录。通过 DSH 随附的 Windows ACL runner 在 workspace-write 模式内启动 stdio 服务，使用内置 Python 的 `-I -B -X utf8`。仅对该进程启用本机凭据服务。临时配置不应注册到其他工作区。启动 DSH 进程并不意味着其 MCP 子进程自动受限，部署者要单独确保工作区和权限一致。插件目录联接只安装技能，不会持久注册 MCP。
+
+Win32 5 若发生在 grantWrite 阶段，先检查当前用户是否拥有工作区及必要权限，未经允许不要更改目录权限或切换为完全访问。若目录已建但写入被拒，检查子目录是否继承了沙箱写入标识。详见[后台验收与限制](../../docs/rain-coffee/返修验收.md)。
