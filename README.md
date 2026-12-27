@@ -1,6 +1,6 @@
 # Prompt Reverse Engineer — 多模态 Prompt 逆向工程 Skill
 
-[下载 v3.7.0 完整安装包与校验值](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.7.0) · [安装与验收](#二快速开始) · [发布说明](docs/2026-12-26-v3.7.0-发布说明.md)
+**源码 v3.8.0** · [模型迁移与返修执行证据](docs/2026-12-27-v3.8.0-发布说明.md) · [下载 v3.7.0 完整安装包与校验值](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.7.0) · [安装与验收](#二快速开始) · [发布说明](docs/2026-12-26-v3.7.0-发布说明.md)
 
 > **把任何优秀作品 → 逆向拆解 → 还原为可复用的专业 Prompt**
 >
@@ -125,6 +125,8 @@
 ### 2.2 安装（五平台）
 
 #### Codex 首次安装与验收
+
+下方固定下载示例使用已发布的 v3.7.0。要试用 v3.8.0 的 `migrate` 和 `accept`，请在本分支仓库根目录运行对应的 Python 命令，或使用从该版本提交构建的完整安装包并核对版本。
 
 需要 Python 3.10+ 和支持 `plugin add`、`app-server` 的 Codex CLI。下面的 Windows PowerShell 命令只用 Python 标准库。预检和样例编译不调用生成模型。
 
@@ -288,6 +290,17 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py compile   --anal
 
 Seedance 模板（`assets/templates/seedance.json`）与 Sora / Runway / Veo 模板**相互独立**，共用视频分镜与 `video_references` 底层契约；Seedance 模型更新只改自己的文件。六种模式、素材角色、参数边界与审查清单见 `references/seedance_rules.md`、`references/model_mappings.md` 5.4 节。
 
+### 模型迁移预检（离线）
+
+用同一张视频卡检查升级风险。下面的[模拟输入](prompt-reverse-engineer-skill/assets/examples/migration_example/input.json)保留 15 秒、9:16 和草稿要求。第一条命令会列出 Seedance 2.6 的草稿与 480p 冲突、待转换的画幅和未核验的水印字段。第二条会指出 Kling 4.5 无法编辑原视频。
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py migrate --analysis prompt-reverse-engineer-skill/assets/examples/migration_example/input.json --platform runway_dev --model seedance --version 2.6 --task text-to-video --format md
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py migrate --analysis prompt-reverse-engineer-skill/assets/examples/migration_example/input.json --platform runway_dev --model kling --version 4.5 --task video-to-video --strict
+```
+
+默认生成 JSON，`--strict` 在出现需转换、不支持或未知项时先输出报告再退出 6。详见[迁移字段约定](prompt-reverse-engineer-skill/references/ir_spec.md#模型迁移预检)。只检查明确列出的约束，保留 Seedance 2.5 和 Kling 4.0 模板，不代为提交。
+
 ### 口型同步预检（3.7.0）
 
 可直接说“先筛查这批镜头是否适合对口型，列出原因和新配音超长秒数”。用本地人工标注离线分组，无需 API、密钥或生成积分。独立运行预检只需 Python 标准库。
@@ -341,6 +354,26 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py shots \
 ```
 
 输出分镜总表 + 每镜镜头卡 + 每个模型的独立 Prompt + 逐镜六维评分 + 镜头审查清单。未指定模型时按模态取默认：视频素材出四款视频模型，单张图片出六款图片模型，可用 `--models mj,sd` 等自选；镜头卡字段错误（编号不连续/重复、枚举不符、时长 ≤ 0、运镜超两轴、锚点超 5 个、证据无置信度标签）退出 4 并报镜头号；指定模型都没有 `shot_style` 段时退出 1。声明 `reuse_mode`（`replicate`/`local_edit`/`variant`/`continuation`/`repair`）时额外输出四栏复用计划（已修改 / 保留 / 必须联动 / 无法保证），审查清单由 6 项扩为 9 项；模式必填缺失退出 4，Delta 与 Preserve 冲突仅警告并标 `reuse_conflict=warn`。示例见 `assets/examples/shot_reverse_example/output.md` 与 `assets/examples/shot_reuse_example/`，规则见 `references/shot_reverse_rules.md` 第五节。
+
+### 返修执行证据（可选，离线）
+
+需要核实“只改了第二镜，两份整片稿都已编译”时，准备视频原稿、候选稿和允许修改的镜号文件（例如 `{"failed_shots":[2]}`）。在仓库根目录运行以下命令。示例使用模拟卡，实际素材请按来源调整参数。
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py accept --before draft.json --after revised.json --feedback feedback.json --input-source simulated --claim success -o audit-01
+```
+
+每次指定新的目录。先执行 `diff`，范围通过后再执行 `shots --timeline`，使用本地 Seedance 2.5 和 Kling 4.0 模板。无需密钥。已有的 repair 或 MCP 结果可直接提供候选稿与反馈。命令重跑本次核对与编译，无法追溯之前的 Agent 是否真的运行过脚本。
+
+| 打开 audit-01/evidence.json 查看 | 如何判断 |
+|---|---|
+| steps | observed 表示实际执行记录，含命令参数、退出码、报告路径及 SHA-256。not_executed 代表跳过，退出码为 null。即使 shots.json 存在，编译退出 5 仍失败。 |
+| inputs、models、compiler、platform | 三份输入、模板及编译器的哈希，模板版本与本地 Python 版本。未请求远端平台，远端版本留空。 |
+| shots | protected 标出保护镜头。card_unchanged 比较排序后卡片的 JSON 哈希，interval_unchanged 单独比较十进制起止秒数。对照 before_s、after_s 排查被动平移。 |
+| input_source、claim | 来源由调用者声明（simulated 模拟、observed 实测、unknown 未知）。可用 success 或 failure 记录待核实的说法，省略则为 none。claim_conflict 表示与执行结论不符。 |
+| passed、failure | inferred 表示根据本次执行和输出推断。通过退出 0，验收不通过退出 6。若目录已存在或文件不可用，命令报错，勿以旧报告作证。 |
+
+验收只覆盖卡片、时间区间及本次生成的提示词结构。视频生成标记为未执行。核对语义、真实成片和外部交付文件仍需另外取证。报告含本机路径，编译结果含提示词，分享前请脱敏。哈希可供比对，无法防止整套记录被替换。
 
 ### 3.5 叙事文本场景化模式（剧本/小说/文章）
 
@@ -473,7 +506,7 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py optimize \
     ├── gen_examples.py                # 从 fixtures 重新生成全部示例（四模态 + 专项 + Prompt 优化，确定性）
     ├── gen_registry.py                # 从模板与 creative-platforms 生成三份注册表（确定性，--check）
     ├── benchmarks.py                  # 基准执行器（结构层自动校验，语义层只标记人工）
-    ├── verify.py                      # 离线端到端验证（98 项断言）
+    ├── verify.py                      # 离线端到端验证（103 项断言）
     └── fixtures/                      # 金标语义分析 JSON（契约测试/字段范例）
 ```
 
@@ -517,7 +550,7 @@ python tools/benchmarks.py --check
 python tools/benchmarks.py --suite image --check
 ```
 
-98 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
+103 项断言、全部离线、可重复执行；基准结构层自动校验，语义层由 Agent/人工按 `benchmarks/rubric.md` 评分：
 
 | 层 | 覆盖 |
 |---|---|

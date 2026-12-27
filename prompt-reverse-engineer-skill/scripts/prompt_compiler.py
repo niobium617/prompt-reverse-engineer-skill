@@ -27,6 +27,7 @@ TASK_KINDS 映射到用途（kind）；compile/all 也可用 --kind 显式选择
         4 契约错误(缺字段/坏评分/嵌套对象/类型不符/编号冲突) / 5 安全阻断
 """
 import argparse
+import subprocess
 from copy import deepcopy
 import math
 from uuid import uuid4
@@ -3705,6 +3706,116 @@ def compare_cards(old, new, feedback):
     return report, left, right
 
 
+def evidence_file(path):
+    return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def evidence_step(folder, command, arguments):
+    """只执行本安装内的编译器，不接收外部命令或已有报告。"""
+    output = folder / (command + ".json")
+    argv = [sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
+            command, *arguments, "-o", str(output)]
+    step = {"source": "observed", "argv": argv, "exit_code": None}
+    try:
+        result = subprocess.run(argv, capture_output=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        step["error"] = type(exc).__name__
+        return step, {}
+    step["exit_code"] = result.returncode
+    if result.stderr:
+        log = folder / (command + ".stderr.txt")
+        log.write_bytes(result.stderr)
+        step["stderr"] = evidence_file(log)
+    if not output.is_file():
+        step["error"] = "missing_report"
+        return step, {}
+    step["report"] = evidence_file(output)
+    try:
+        data = json.loads(output.read_bytes())
+        if isinstance(data, dict):
+            return step, data
+    except (ValueError, UnicodeError):
+        pass
+    step["error"] = "invalid_report"
+    return step, {}
+
+
+def evidence_cards(before, after, allowed):
+    rows = []
+    left, right = [item["semantic_analysis"]["shots"] for item in (before, after)]
+    for a, b, old, new in zip(left, right, shot_intervals(left), shot_intervals(right)):
+        def fingerprint(card):
+            raw = json.dumps(card, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        first, last = fingerprint(a), fingerprint(b)
+        rows.append({"shot_no": a["shot_no"], "protected": a["shot_no"] not in allowed,
+                     "before_sha256": first, "after_sha256": last, "card_unchanged": first == last,
+                     "before_s": list(map(str, old)), "after_s": list(map(str, new)),
+                     "interval_unchanged": old == new})
+    return rows
+
+
+def cmd_accept(args):
+    paths = [args.before, args.after, args.feedback, args.output]
+    if any("://" in p or p.startswith(("//", "\\\\")) for p in paths):
+        die("验收仅接受本地路径", 1)
+    before, after, feedback, folder = [Path(p).resolve() for p in paths]
+    inputs = {"before": evidence_file(before), "after": evidence_file(after),
+              "feedback": evidence_file(feedback)}
+    folder.mkdir()
+    steps = {"diff": None, "shots": {"source": "not_executed", "exit_code": None}}
+    report = {"schema_version": SCHEMA_VERSION, "subcommand": "accept", "passed": False,
+              "inputs": inputs, "input_source": args.input_source,
+              "compiler": evidence_file(Path(__file__).resolve()), "steps": steps,
+              "platform": {"id": "local", "python": sys.version.split()[0],
+                           "remote_version": None},
+              "claim": args.claim, "video_generation": "not_executed",
+              "verdict_source": "inferred", "shots": [], "models": {}}
+    steps["diff"], diff = evidence_step(folder, "diff", [
+        "--before", str(before), "--after", str(after), "--feedback", str(feedback)])
+    failure = "scope_check_failed"
+    if "timing_changes" in diff and "scope_ok" in diff:
+        old, new, limits = [json.loads(p.read_bytes()) for p in (before, after, feedback)]
+        allowed = limits["failed_shots"]
+        rows = evidence_cards(old, new, allowed)
+        report["shots"] = rows
+        report["changed_shots"] = diff["changed_shots"]
+        protected_ok = all(r["card_unchanged"] and r["interval_unchanged"]
+                           for r in rows if r["protected"])
+        if not allowed:
+            failure = "empty_repair_scope"
+        elif steps["diff"]["exit_code"] == 0 and diff["scope_ok"] and protected_ok:
+            failure = "compile_failed"
+            for model in TIMELINE_MODELS:
+                path = DEFAULT_TEMPLATE_DIR / (model + ".json")
+                if path.is_file():
+                    template = json.loads(path.read_bytes())
+                    report["models"][model] = dict(evidence_file(path), version=template.get("version"))
+            steps["shots"], compiled = evidence_step(folder, "shots", [
+                "--analysis", str(after), "--timeline", "--models", ",".join(TIMELINE_MODELS)])
+            timeline = compiled.get("timeline", {})
+            prompts = timeline.get("prompts", [])
+            expected = [(r["shot_no"], *map(float, r["after_s"])) for r in rows]
+            actual = [(s["shot_no"], s["start_s"], s["end_s"]) for s in timeline.get("segments", [])]
+            if steps["shots"]["exit_code"] == 0:
+                failure = "incomplete_or_flagged_output"
+                if (all(report["models"].get(m, {}).get("version") for m in TIMELINE_MODELS)
+                        and actual == expected and [p["model"] for p in prompts] == list(TIMELINE_MODELS)
+                        and all(p["text"].strip() and not p["filter"]["blocked"]
+                                and not p["filter"]["injection_flags"] for p in prompts)):
+                    failure = None
+    for record in [*inputs.values(), report["compiler"], *report["models"].values()]:
+        if evidence_file(Path(record["path"]))["sha256"] != record["sha256"]:
+            failure = "files_changed_during_run"
+    report["failure"] = failure
+    report["passed"] = failure is None
+    report["claim_conflict"] = args.claim != "none" and (args.claim == "success") != report["passed"]
+    emit(report, folder / "evidence.json")
+    print(folder / "evidence.json")
+    if failure:
+        die("返修验收未通过：" + failure, 6)
+
+
 def cmd_diff(args):
     old, new = [load_analysis(path) for path in (args.before, args.after)]
     feedback = load_json(args.feedback, "反馈") if args.feedback else None
@@ -3875,7 +3986,7 @@ def preflight_markdown(report):
     return "\n".join(lines + ["", report["notice"], ""])
 
 
-def cmd_preflight(args):
+def local_preflight_input(args):
     for path in (args.analysis, args.output):
         if path and ("://" in path or path.startswith(("//", "\\\\"))):
             die("预检仅接受本地路径", 1)
@@ -3885,7 +3996,124 @@ def cmd_preflight(args):
         die("预检输出不能覆盖输入镜头卡", 1)
     analysis = load_analysis(args.analysis)
     if analysis["modality"] != "video":
-        die("preflight 只接受视频镜头卡", 4)
+        die(f"{args.command} 只接受视频镜头卡", 4)
+    return analysis
+
+
+def migration_field(name, value, rule, task):
+    if name == "duration":
+        lo, hi = rule["duration"]
+        if value == "auto" or (type(value) is int and lo <= value <= hi):
+            return "reuse", "目标时长在范围内"
+        return "unsupported", f"需要 {lo}–{hi} 整秒或 auto"
+    if name == "draft":
+        if value == "true" and not rule["draft"]:
+            return "unsupported", "目标版本不支持草稿模式"
+        if type(value) is not bool:
+            return "unknown", "draft 需要布尔值"
+        if value and not rule["draft"]:
+            return "unsupported", "目标版本没有草稿模式，不能自动改成正式生成"
+        if not rule["draft"]:
+            return "convert", "正式生成须移除 draft 字段"
+        return "reuse", "支持该草稿设置"
+    if name == "ratio":
+        ratios = (rule.get("image_ratios", rule["ratios"])
+                  if task == "image-to-video" else rule["ratios"])
+        if value in ratios:
+            return "reuse", "目标任务支持此 ratio"
+        if value in ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9"):
+            return "convert", "按画幅和清晰度选择 ratio：" + "、".join(ratios)
+        return "unsupported", "目标任务不接受该 ratio，可选 " + "、".join(ratios)
+    if name == "resolution":
+        if value in rule["resolutions"]:
+            return "convert", "需结合画幅改写为 Runway Dev 的 ratio"
+        if value in ("480p", "720p", "1080p", "4K"):
+            return "unsupported", "目标输出仅支持 " + "、".join(rule["resolutions"])
+    if name == "source_video":
+        if task != "video-to-video":
+            return "unsupported", "原视频编辑输入不能直接用于文生或图生任务"
+        return "convert", "需映射到 promptVideo 并确认编辑模式"
+    return "unknown", "字段或取值未核验，需人工复核"
+
+
+def cmd_migrate(args):
+    analysis = local_preflight_input(args)
+    errors = ir_errors(analysis)
+    if errors:
+        die("；".join(errors), 4)
+    semantic = analysis["semantic_analysis"]
+    params = analysis.get("migration_params", {})
+    if not isinstance(params, dict):
+        die("migration_params 必须是对象", 4)
+    params = dict(params)
+    inherited = {"total_duration": "duration", "aspect_ratio": "ratio",
+                 "resolution": "resolution", "draft": "draft", "source_video": "source_video"}
+    for key, dest in inherited.items():
+        if key in semantic and dest not in params:
+            params[dest] = semantic[key]
+
+    registry = load_json(DEFAULT_TEMPLATE_DIR.parent / "migration.json", "迁移规则")
+    rule = None
+    if args.platform == registry["entry"]:
+        rule = registry["models"].get(args.model, {}).get(args.version)
+    groups = {key: [] for key in ("reuse", "convert", "unsupported", "unknown")}
+    if not rule or args.task not in ("text-to-video", "image-to-video", "video-to-video"):
+        status, reason = "unknown", "入口、模型版本或任务未核验，不套用其他规则"
+    elif args.task not in rule["tasks"]:
+        status, reason = "unsupported", "该版本不支持 video-to-video，不能编辑原视频"
+    else:
+        status, reason = "reuse", "支持该任务类型"
+    groups[status].append(dict(field="task", value=args.task, reason=reason))
+    source_task = semantic.get("task_type")
+    expected = {"text_to_video": "text-to-video", "image_to_video": "image-to-video",
+                "first_last_frame": "image-to-video", "video_editing": "video-to-video",
+                "video_extension": "video-to-video"}.get(source_task)
+    if source_task and expected != args.task:
+        groups["unknown"].append(dict(field="task_type", value=source_task,
+                                      reason="原任务与目标不明确匹配，需复核素材角色及任务意图"))
+    for name, value in sorted(params.items()):
+        if status != "reuse":
+            result, why = "unknown", "目标任务未通过，未评估此字段"
+        elif value is None or value == "":
+            result, why = "unknown", "值缺失，需人工复核"
+        else:
+            result, why = migration_field(name, value, rule, args.task)
+            if name == "ratio" and result == "reuse" and rule["draft"] and "draft" in params:
+                preview = value in rule["preview_ratios"]
+                if type(params["draft"]) is bool and preview != params["draft"]:
+                    result, why = "convert", "草稿开关与目标清晰度不一致，请确认是否生成预览"
+        groups[result].append(dict(field=name, value=value, reason=why))
+
+    passed = not any(groups[k] for k in ("convert", "unsupported", "unknown"))
+    report = dict(schema_version=SCHEMA_VERSION, tool=TOOL, subcommand="migrate",
+                  platform=args.platform, model=args.model, version=args.version,
+                  model_id=rule["id"] if rule else None, task=args.task, passed=passed,
+                  fields=groups, sources=registry["sources"] if rule else [],
+                  notice="仅检查列出的任务与参数，不验证素材或请求完整性，不修改原卡或调用接口。")
+    if args.format == "json":
+        emit(report, args.output)
+    else:
+        lines = [f"# 迁移预检 · {args.platform} / {args.model} {args.version} / {args.task}",
+                 "", "通过" if passed else "未通过", report["notice"]]
+        for key, label in (("reuse", "可沿用"), ("convert", "需要转换"),
+                           ("unsupported", "不支持"), ("unknown", "未知")):
+            lines.extend(["", "## " + label, ""])
+            for row in groups[key]:
+                value = json.dumps(row["value"], ensure_ascii=False)
+                lines.append(f"- {row['field']} = {value} — {row['reason']}")
+            if not groups[key]:
+                lines.append("无")
+        text = "\n".join(lines + [""] + report["sources"]) + "\n"
+        if args.output:
+            Path(args.output).write_text(text, encoding="utf-8")
+        else:
+            print(text, end="")
+    if args.strict and not passed:
+        die("迁移未通过，请查看报告", 6)
+
+
+def cmd_preflight(args):
+    analysis = local_preflight_input(args)
     cards = analysis["semantic_analysis"].get("shots")
     if not isinstance(cards, list) or not cards:
         die("预检需要非空 semantic_analysis.shots 数组", 4)
@@ -4848,6 +5076,13 @@ def main():
     p_shots.add_argument("--models",
                          help="目标模型列表（逗号分隔/别名，需模板含 shot_style；"
                               "默认视频四模型，图片六模型）")
+    migrate = sub.add_parser("migrate", help="按接入入口、模型版本和任务离线检查迁移参数")
+    for name in ("analysis", "platform", "model", "version", "task"):
+        migrate.add_argument("--" + name, required=True)
+    migrate.add_argument("--format", choices=("json", "md"), default="json")
+    migrate.add_argument("--strict", action="store_true", help="存在待转换、冲突或未知时退出 6")
+    migrate.add_argument("-o", "--output")
+
     preflight = sub.add_parser("preflight", help="口型同步离线预检，仅检查标注和时长")
     preflight.add_argument("--analysis", required=True, help="本地视频镜头卡 JSON")
     preflight.add_argument("--format", choices=("json", "md"), default="json")
@@ -4857,6 +5092,13 @@ def main():
     p_repair.add_argument("--analysis", default="draft.json")
     p_repair.add_argument("--shot", type=int, required=True)
     p_repair.add_argument("--action", required=True, help="替换后的完整动作，含需保留的细节")
+
+    accept = sub.add_parser("accept", help="离线重跑返修核对与整片编译，保存执行证据")
+    for option in ("before", "after", "feedback"):
+        accept.add_argument("--" + option, required=True)
+    accept.add_argument("-o", "--output", required=True, help="新的验收目录，禁止复用")
+    accept.add_argument("--input-source", choices=("simulated", "observed", "unknown"), default="unknown")
+    accept.add_argument("--claim", choices=("success", "failure", "none"), default="none")
 
     p_diff = sub.add_parser("diff", help="比较前后镜头卡，可按反馈核对返修范围")
     p_diff.add_argument("--before", required=True)
@@ -4916,9 +5158,12 @@ def main():
         cmd_all(args)
     elif args.command == "scenes":
         cmd_scenes(args)
-    elif args.command == "preflight":
+    elif args.command in ("preflight", "migrate"):
         try:
-            cmd_preflight(args)
+            if args.command == "migrate":
+                cmd_migrate(args)
+            else:
+                cmd_preflight(args)
         except UnicodeDecodeError:
             die("预检输入应为 UTF-8 JSON", 4)
         except OSError as exc:
@@ -4928,6 +5173,13 @@ def main():
             print(repair_action(args.analysis, args.shot, args.action))
         except (OSError, UnicodeError) as exc:
             die(f"读写失败，请检查原稿和工作区，勿交付未完成的目录。{exc}", 2)
+    elif args.command == "accept":
+        try:
+            cmd_accept(args)
+        except FileExistsError:
+            die("验收目录已存在，请指定新目录", 1)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            die(f"验收证据不完整，不能判定通过：{exc}", 2)
     elif args.command == "diff":
         cmd_diff(args)
     elif args.command == "shots":

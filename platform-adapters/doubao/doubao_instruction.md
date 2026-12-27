@@ -38,6 +38,10 @@
 
 **叙事文本分支**：若输入为剧本/小说/文章且用户要求场景化生成，改走：`analyze_scenes.py` 获取场景切分信号 → Agent 通读全文提炼全局基调（summary/characters）并逐场景完成七段与分镜语义分析（契约见 `references/prompt_framework.md` 2.5 节，写入 story JSON）→ `prompt_compiler.py scenes` 编译（每场景图片默认 MJ/SD + 视频默认 Sora 2）→ 逐场景评分 → 按第 4 节场景化格式输出。安全过滤与降级规则与常规流程一致。
 
+**返修验收（可选）**　要求执行证据时，实际运行 `accept --before draft.json --after revised.json --feedback feedback.json --input-source simulated -o audit-01`，按素材来源替换 simulated（模拟）、observed（实测）或 unknown（未知）。目录必须新建。若需核对成功声明，加 `--claim success`。读取 evidence.json，分别报告实际退出码、未执行步骤、推断结论、受保护镜头卡片和时间变化。命令失败或缺证据不得宣称通过。不能据此判定成片质量。
+
+**模型迁移预检**　换版本前按 `references/ir_spec.md` 的迁移约定收集目标入口、模型、版本和任务，执行 `migrate --analysis shots.json --platform runway_dev --model seedance --version 2.6 --task text-to-video --strict`。报告四类字段，未知须复核。不要改写旧模板、自动降级、把规则外推到其他入口或将通过视为已生成。
+
 **口型同步预检（3.7）**　按 `references/prompt_framework.md` 第 2.6.2 节填写视频卡。若用户提供本地视频，先以本地关键帧辅助人工检查，特别复核遮挡和切点前后。无法确认的字段用 null，不依据人脸数推断谁在说话，不用整片时长代替原音或新音时长。执行 `python scripts/prompt_compiler.py preflight --analysis 标注.json --format md`。依次给出可尝试、需人工复核、不支持的镜号，附原因、超出秒数与修改建议。指出模拟值和未知项。无执行环境时按同一规则手工核对并标明来源。只做筛查，不把预检标签写入生成提示词，不上传、不自动提交。只请求预检时到此结束。
 
 **实拍镜头分支**：若输入为真实图片或实拍视频且用户要求反推镜头/分镜，改走：`analyze_image.py` / `analyze_video.py` 获取 `local_features` 与 `shot_hints`（首/中/末关键帧、变化曲线与变化帧、运镜轴、逐镜色彩、黑边）→ **Read 原图或关键帧复核** → 逐镜头填写镜头卡（契约见 `references/prompt_framework.md` 2.6 节，写法见 `references/shot_reverse_rules.md`，写入 shots JSON）→ 若用户要在原镜头基础上局部修改 / 换拍法 / 延续 / 返修，在 JSON 顶层加 `reuse_mode`（`local_edit` / `variant` / `continuation` / `repair`，规则见 `shot_reverse_rules.md` 第五节）；跨镜人物 / 场景 / 风格资料放顶层 `character_profile` / `scene_profile` / `style_profile`（仅审查参考，不进 Prompt 正文）→ `prompt_compiler.py shots --analysis <json> [--models sora,runway,veo,seedance|mj,sd,...] [--dims dims.json | --auto] [--format md]` 逐个模型渲染独立 Prompt → 逐镜评分 + 镜头审查清单（声明复用模式时含 9 项）→ 按第 4 节镜头反推格式输出。脚本提示只是线索，景别/机位/运镜必须帧上复核；`unknown:` 不得进正文。
@@ -164,7 +168,7 @@
 | analyze_video.py | `<input> [--max-seconds 120] [--max-keyframes 24] [-o out.json]` | 镜头切分 + 首/中/末关键帧与变化帧路径 + 变化曲线 + 逐镜运镜轴/色彩/黑边/人脸提示信封 JSON |
 | analyze_scenes.py | `<input> [-o out.json]` | 叙事文本场景切分信号信封 JSON |
 | analyze_workflow.py | `<workflow.json> [-o wf.json]` | ComfyUI API/UI JSON 只读解析（节点/连线/模型/参数/依赖/问题/置信度） |
-| prompt_compiler.py | `all \| compile \| score \| filter \| optimize \| scenes \| shots \| preflight \| diff \| workflow \| ir validate \| validate-templates` 子命令（`--help` 查看参数）；`compile`/`all` 支持 `--kind prompt\|recreate\|edit\|reference_guided\|compose\|anchored_composition\|conversational_refinement\|text_layout\|storyboard\|image_to_video\|first_last_frame\|reference_to_video\|video_edit\|video_extend` | 编译/评分/过滤/优化诊断/逐场景编译/逐镜编译/口型同步预检/IR 校验/模板校验结果 |
+| prompt_compiler.py | `all \| compile \| score \| filter \| optimize \| scenes \| shots \| migrate \| accept \| preflight \| diff \| workflow \| ir validate \| validate-templates` 子命令（`--help` 查看参数）；`compile`/`all` 支持 `--kind prompt\|recreate\|edit\|reference_guided\|compose\|anchored_composition\|conversational_refinement\|text_layout\|storyboard\|image_to_video\|first_last_frame\|reference_to_video\|video_edit\|video_extend` | 编译/评分/过滤/优化诊断/逐场景编译/逐镜编译/口型同步预检/IR 校验/模板校验结果 |
 
 场景化编译：`python <技能目录>/scripts/prompt_compiler.py scenes --analysis story.json [--image-models mj,sd] [--video-models sora] [--dims dims.json | --auto] [--format md]`，story JSON 契约见 `references/prompt_framework.md` 2.5 节；`--dims` 为逐场景评分 `[{scene_no, dims: [{key, score, note}]}]`。`--format md` 输出场景总览表 + Prompt 卡片 + 评分表。
 

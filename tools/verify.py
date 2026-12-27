@@ -3221,7 +3221,108 @@ def main():
         assert all("private-data" not in p["text"] for p in prompts)
         return True, "IR、逐镜和整片兼容，预检标签不进提示词"
 
+    def migrate(model="seedance", version="2.6", task="text-to-video",
+                platform="runway_dev", **params):
+        path = TMP / "migration.json"
+        path.write_text(json.dumps({"modality": "video", "semantic_analysis": {"total_duration": 15},
+                                    "migration_params": params}), encoding="utf-8")
+        original = path.read_bytes()
+        rc, out, err = run(compiler + ["migrate", "--analysis", path, "--model", model,
+                                       "--version", version, "--task", task, "--platform", platform,
+                                       "--strict"])
+        assert path.read_bytes() == original and rc in (0, 6), err
+        result = json.loads(out)
+        assert result["passed"] == (rc == 0)
+        return {k: [r["field"] for r in rows] for k, rows in result["fields"].items()}
+
+    def evidence_case(name, blocked=False, shifted=False):
+        def setup(s):
+            if blocked:
+                s["sound_plan"] = "rm -rf /"
+        before = coffee_case(name + "_before", setup)
+
+        def revise(s):
+            setup(s)
+            s["shots"][1]["subject_action"] = "蒸汽先向右弯，再慢慢散开，保留玻璃上的雨滴。"
+            if shifted:
+                s["shots"][1]["duration_s"] = 4.8
+        after = coffee_case(name + "_after", revise)
+        feedback = TMP / (name + ".json")
+        feedback.write_text('{"failed_shots":[2]}', encoding="utf8")
+        folder = TMP / name
+        cmd = compiler + ["accept", "--before", before, "--after", after, "--feedback", feedback,
+                          "--input-source", "simulated", "--claim", "success", "-o", folder]
+        rc, out, err = run(cmd)
+        file = folder / "evidence.json"
+        raw = file.read_bytes()
+        assert run(cmd)[0] == 1 and file.read_bytes() == raw
+        report = json.loads(raw)
+        assert report["input_source"] == "simulated" and report["video_generation"] == "not_executed"
+        for item in list(report["inputs"].values()) + list(report["models"].values()) + [
+                step["report"] for step in report["steps"].values() if "report" in step]:
+            assert hashlib.sha256(Path(item["path"]).read_bytes()).hexdigest() == item["sha256"]
+        return rc, report
+
+    def accept_pass():
+        rc, r = evidence_case("accept_ok")
+        assert rc == 0 and r["passed"] and not r["claim_conflict"]
+        assert all(s["exit_code"] == 0 and s["argv"] for s in r["steps"].values())
+        assert [r["models"][m]["version"] for m in ("seedance", "kling")] == ["2.5", "4.0"]
+        assert r["changed_shots"] == [{"shot_no": 2, "fields": ["subject_action"]}]
+        protected = [s for s in r["shots"] if s["protected"]]
+        assert [(s["shot_no"], s["before_s"]) for s in protected] == [(1, ["0", "5"]), (3, ["10", "15"])]
+        assert all(s["card_unchanged"] and s["interval_unchanged"] and
+                   s["before_sha256"] == s["after_sha256"] and s["before_s"] == s["after_s"]
+                   for s in protected)
+        return True, "实际执行、保护镜卡片与区间、文件哈希、拒绝覆盖"
+
+    def accept_failure():
+        rc, r = evidence_case("accept_block", blocked=True)
+        assert rc == 6 and not r["passed"] and r["claim_conflict"] and r["failure"] == "compile_failed"
+        assert r["steps"]["diff"]["exit_code"] == 0
+        assert r["steps"]["shots"]["exit_code"] == 5 and r["steps"]["shots"]["report"]
+        rc, r = evidence_case("accept_shift", shifted=True)
+        assert rc == 6 and not r["passed"] and r["steps"]["diff"]["exit_code"] == 4
+        assert r["steps"]["shots"] == {"source": "not_executed", "exit_code": None}
+        assert r["shots"][2]["card_unchanged"] and not r["shots"][2]["interval_unchanged"]
+        return True, "编译失败且有文件仍拒绝成功声明，时间越界跳过编译"
+
+
+    def migration_conflicts():
+        assert migrate(draft=True, resolution="480p", ratio="9:16", typo=True) == {
+            "reuse": ["task", "duration"], "unsupported": ["draft", "resolution"],
+            "convert": ["ratio"], "unknown": ["typo"]}
+        assert migrate("kling", "4.5", "video-to-video")["unsupported"] == ["task"]
+        assert migrate(task="video-to-video")["reuse"] == ["task", "duration"]
+        assert migrate("kling", "4.5", draft=False, ratio="auto_480p")["convert"] == ["ratio"]
+        assert migrate(draft="true")["unsupported"] == ["draft"]
+        return True, "草稿、输出分辨率、编辑任务与四类字段"
+
+    def migration_scope():
+        for args in (dict(platform="doubao"), dict(platform="runway"), dict(version="2.5"),
+                     dict(task="edit"), dict(model="other")):
+            assert migrate(draft=True, **args)["unknown"] == ["task", "draft", "duration"]
+        assert migrate("kling", "4.5", "image-to-video", ratio="1920:1080")["unsupported"] == ["ratio"]
+        assert migrate("kling", "4.5", "image-to-video", ratio="auto_480p", draft=True)["reuse"] == [
+            "task", "draft", "duration", "ratio"]
+        return True, "未核验入口、版本、任务隔离与图生比例"
+
+    def migration_bounds():
+        for model, version, lo, hi in (("seedance", "2.6", 4, 30), ("kling", "4.5", 3, 45)):
+            for seconds in (lo, hi, "auto"):
+                assert migrate(model, version, duration=seconds, ratio="1080:1920")["reuse"] == [
+                    "task", "duration", "ratio"]
+            for seconds in (lo - 1, hi + 1, True):
+                assert migrate(model, version, duration=seconds)["unsupported"] == ["duration"]
+        return True, "正常生成、auto 和两端时长边界"
+
+
     checks = [
+        ("验收/保护镜头", accept_pass),
+        ("验收/失败声明", accept_failure),
+        ("迁移/冲突", migration_conflicts),
+        ("迁移/隔离", migration_scope),
+        ("迁移/边界", migration_bounds),
         ("口型预检/样例", lip_examples),
         ("口型预检/未知", lip_unknowns),
         ("口型预检/边界", lip_bounds),

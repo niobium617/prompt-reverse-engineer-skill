@@ -22,6 +22,107 @@
     }
   },
   "generated_by": "tools/gen_registry.py",
+  "migration": {
+    "entry": "runway_dev",
+    "models": {
+      "kling": {
+        "4.5": {
+          "draft": true,
+          "duration": [
+            3,
+            45
+          ],
+          "id": "kling_4_5",
+          "image_ratios": [
+            "auto_480p",
+            "auto_1080p"
+          ],
+          "preview_ratios": [
+            "992:432",
+            "854:480",
+            "752:560",
+            "640:640",
+            "560:752",
+            "480:854",
+            "auto_480p"
+          ],
+          "ratios": [
+            "2206:946",
+            "1920:1080",
+            "1664:1248",
+            "1440:1440",
+            "1248:1664",
+            "1080:1920",
+            "992:432",
+            "854:480",
+            "752:560",
+            "640:640",
+            "560:752",
+            "480:854",
+            "auto_480p",
+            "auto_1080p"
+          ],
+          "resolutions": [
+            "480p",
+            "1080p"
+          ],
+          "tasks": [
+            "text-to-video",
+            "image-to-video"
+          ]
+        }
+      },
+      "seedance": {
+        "2.6": {
+          "draft": false,
+          "duration": [
+            4,
+            30
+          ],
+          "id": "seedance2_6",
+          "ratios": [
+            "2206:946",
+            "1920:1080",
+            "1664:1248",
+            "1440:1440",
+            "1248:1664",
+            "1080:1920",
+            "1470:630",
+            "1280:720",
+            "1112:834",
+            "960:960",
+            "834:1112",
+            "720:1280",
+            "4398:1886",
+            "3840:2160",
+            "3326:2494",
+            "2880:2880",
+            "2494:3326",
+            "2160:3840",
+            "3840:1646",
+            "3840:2880",
+            "3840:3840",
+            "2880:3840"
+          ],
+          "resolutions": [
+            "720p",
+            "1080p",
+            "4K"
+          ],
+          "tasks": [
+            "text-to-video",
+            "image-to-video",
+            "video-to-video"
+          ]
+        }
+      }
+    },
+    "platform": "runway",
+    "sources": [
+      "https://docs.dev.runwayml.com/assets/inputs/",
+      "https://docs.dev.runwayml.com/changelog/"
+    ]
+  },
   "models": [
     {
       "capability_level": "L2",

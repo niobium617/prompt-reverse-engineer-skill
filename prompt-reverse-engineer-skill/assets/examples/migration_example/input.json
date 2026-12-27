@@ -1,0 +1,13 @@
+{
+  "modality": "video",
+  "semantic_analysis": {
+    "style": "雨夜咖啡",
+    "total_duration": 15,
+    "aspect_ratio": "9:16"
+  },
+  "migration_params": {
+    "draft": true,
+    "resolution": "480p",
+    "watermark": false
+  }
+}
