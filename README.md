@@ -1,16 +1,40 @@
-# Prompt Reverse Engineer — 多模态 Prompt 逆向工程 Skill
+# Prompt Reverse Engineer · 多模态提示词反推
 
-[下载 v3.8.0 完整安装包与校验值](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.8.0) · [安装与验收](#二快速开始) · [发布说明](docs/2026-12-27-v3.8.0-发布说明.md)
+[English quickstart](README.en.md) · [下载 v3.8.0 和 SHA-256](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.8.0) · [安装到 Codex 等五个平台](#二快速开始) · [发布说明](docs/2026-12-27-v3.8.0-发布说明.md)
 
-> **把任何优秀作品 → 逆向拆解 → 还原为可复用的专业 Prompt**
->
-> 支持 **Claude Code / Cursor / Codex / DeepSeek Harness / 豆包** 五大平台 · **文本 / 图片 / 视频 / 剧本小说 / ComfyUI 工作流** 多模态输入 · **Midjourney V8.2 / Stable Diffusion 3.5 / FLUX.2 / GPT Image 2.5 / Muse Image 1.0 / 即梦 5.0 / Nano Banana Pro / GPT-5.5·Claude 5.5 / DeepSeek V4.1 Flash / Seedance 2.5 / Sora 2 / Runway Gen-4.5 / Veo 3.1 / Kling 4.0 / Hailuo 3 / Vidu Q3** 多模型格式输出 · 附**百分制六维加权质量评分**（剧本可逐场景生成图片/视频提示词，实拍素材可逐镜反推镜头 Prompt，ComfyUI 工作流可只读拆解并出跨平台兼容报告，已写好的 Prompt 可诊断、改写并给出前后评分对比）
+**把视频拆成镜头卡，换模型时沿用分镜，只改需要返修的镜头。** 也可以从图片、文案和剧本提取创作要素，生成可编辑的提示词，或检查 ComfyUI 工作流迁移时会丢失哪些节点。
 
-看到一篇爆款文案、一张惊艳的 AI 图片、一段电影感短视频，想知道「它是怎么被生成的」？把作品丢给本技能，它会自动拆解其主体、风格、结构与参数，反向还原出可复刻、可修改的专业 Prompt，并适配输出为各主流生成模型的格式。手上已有写好的 Prompt 但效果不稳？同一套标准会先做确定性诊断（缺字段、模糊词、冲突、参数语法），再按原意改写并重编，给出字段覆盖与前后评分对比。
+支持 Claude Code、Cursor、Codex、DeepSeek Harness 和豆包。提供 16 种目标模型格式。反推结果是一份可修改的创作方案，无法确定原作者使用的提示词。
 
-纯插件形态：无前端、无后端、无数据库、无 API key、无状态、幂等、零新增依赖（脚本仅用 Python 标准库 + opencv/pillow/numpy）。
+## 同一段雨夜咖啡，分别写给 Seedance 和 Kling
 
----
+[三张模拟镜头卡](docs/rain-coffee/draft.json)描述一段 15 秒竖屏视频。第一镜推近，第二镜拍蒸汽，第三镜锁定机位。两份提示词都要求白瓷杯留在桌面同一处，杯柄朝右。
+
+| 第 2 镜 · 编译输出节选 | 提示词 |
+| --- | --- |
+| Seedance 2.5 | 5–10 秒<br>镜头 2：特写，平拍，运镜 固定。<br>主体与动作：杯沿上方蒸汽升起，玻璃上雨滴下滑 |
+| Kling 4.0 | 5–10 秒 【镜头 2】特写，平拍，运镜 固定。<br>【主体与动作】杯沿上方蒸汽升起，玻璃上雨滴下滑 |
+
+[直接看两份整片提示词](docs/rain-coffee/timeline-v3.6.md) · [看第二镜缩短 0.2 秒如何影响第三镜](docs/rain-coffee/返修验收.md#核对答案)
+
+**在本地复现。** 解压上方完整安装包，在包含 `VERSION` 的目录运行下方命令。这个示例只需 Python 3.10+，无需安装插件或填写 API 密钥。
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py shots --analysis docs/rain-coffee/draft.json --timeline --format md
+```
+
+在输出的「整片提示词」下找到 `seedance` 和 `kling`，核对 0–5、5–10、10–15 秒三个区间。此命令只编译文字，不调用视频生成接口。
+
+### 按任务查看示例
+
+| 你想做什么 | 先看结果 |
+| --- | --- |
+| 从图片提取构图、光影和风格 | [图片反推](prompt-reverse-engineer-skill/assets/examples/image_example/output.md) |
+| 把剧本拆成场景，分别写图像和视频提示词 | [逐场景分镜](prompt-reverse-engineer-skill/assets/examples/story_example/output.md) |
+| 找出已有提示词的缺项和冲突 | [改写前后对比](prompt-reverse-engineer-skill/assets/examples/optimize_example/output.md) |
+| 换视频模型前核对草稿、画幅和编辑能力 | [Runway Dev 迁移预检](#模型迁移预检离线) |
+| 筛选适合口型同步的镜头 | [三镜风险报告](prompt-reverse-engineer-skill/assets/examples/lipsync_example/output.md) |
+| 检查返修是否误改其他镜头 | [执行记录和保护镜头核对](#返修执行证据可选离线) |
 
 ## 目录
 
