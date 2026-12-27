@@ -1,5 +1,7 @@
 # Prompt Reverse Engineer · 多模态提示词反推
 
+![雨夜咖啡馆的窗边，一杯热咖啡和取景框。Prompt Reverse Engineer 支持视频、图片、文本与 ComfyUI。](docs/media/rain-coffee.png)
+
 [English quickstart](README.en.md) · [下载 v3.8.0 和 SHA-256](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.8.0) · [安装到 Codex 等五个平台](#二快速开始) · [发布说明](docs/2026-12-27-v3.8.0-发布说明.md)
 
 **把视频拆成镜头卡，换模型时沿用分镜，只改需要返修的镜头。** 也可以从图片、文案和剧本提取创作要素，生成可编辑的提示词，或检查 ComfyUI 工作流迁移时会丢失哪些节点。
@@ -24,6 +26,34 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py shots --analysis
 ```
 
 在输出的「整片提示词」下找到 `seedance` 和 `kling`，核对 0–5、5–10、10–15 秒三个区间。此命令只编译文字，不调用视频生成接口。
+
+### 返修演示 · 为什么第三镜提前了？
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/timing-zh.png">
+  <img src="docs/media/timeline-zh.gif" width="1000" alt="第二镜缩短 0.2 秒，第三镜提前到 9.8 秒开始。恢复第二镜时长后，保护镜头核对通过。">
+</picture>
+
+**约 21 秒 · 模拟分镜，离线实测。** 只允许改第二镜。把蒸汽改成向右飘时，如果顺手把第二镜从 5 秒缩到 4.8 秒，第三镜的卡片虽然没变，时间却会从 10–15 秒移到 9.8–14.8 秒。此时 `diff` 退出 4，`accept` 跳过编译并退出 6。
+
+<details>
+<summary>跟着做一次：只改蒸汽，保留所有切点</summary>
+
+在仓库根目录或解压后的完整包目录运行。下面的命令会保留原稿，另建一个以 `repair-` 开头的结果目录。
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py repair --analysis docs/rain-coffee/draft.json --shot 2 --action "蒸汽先向右弯，再慢慢散开，玻璃上雨滴下滑"
+```
+
+将下一行的两处 `repair-XXXX` 替换为实际目录名。每次验收都要用新的输出目录。
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py accept --before docs/rain-coffee/draft.json --after repair-XXXX/revised.json --feedback repair-XXXX/feedback.json --input-source simulated -o audit-coffee
+```
+
+打开 `audit-coffee/evidence.json`。预期 `passed` 为 `true`，只有第二镜的 `subject_action` 改变，第一、三镜的 `card_unchanged` 和 `interval_unchanged` 均为 `true`。这里验证的是镜头卡、提示词与时间区间，未生成视频。
+
+</details>
 
 ### 按任务查看示例
 

@@ -1,5 +1,7 @@
 # Prompt Reverse Engineer
 
+![Prompt Reverse Engineer for video, images, text and ComfyUI. A hot cup of coffee framed against a rainy city skyline.](docs/media/rain-coffee.png)
+
 [中文文档](README.md) · [Download v3.8.0 and SHA-256](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.8.0) · [MIT license](LICENSE)
 
 Turn a reference video into reusable shot cards and compile prompts for Seedance and Kling from the same timeline. You can also extract visual cues from images, break a script into scenes, or check which ComfyUI nodes need manual work on another platform. The prompts are reconstructions. The original prompt cannot be recovered with certainty.
@@ -22,7 +24,33 @@ The [sample input](docs/rain-coffee/draft.json) contains three simulated shots. 
 | 5–10 s | Static close-up | Steam rises above the cup as rain runs down the glass. |
 | 10–15 s | Locked frame | The handle still points right. Only the steam moves. |
 
-Try changing the second shot’s `subject_action` in a copy of the JSON and run the command with that file. Keep `duration_s` at 5. Shortening it to 4.8 would move the third shot 0.2 seconds early even if its own card stayed identical. Use `diff` to inspect changes and `accept` to record actual compiler exits and protected shot intervals. These checks cover prompt structure and timing, not rendered video quality.
+## Why did shot 3 move?
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/timing-en.png">
+  <img src="docs/media/timeline-en.gif" width="1000" alt="Trimming shot 2 by 0.2 seconds moves shot 3 to 9.8 seconds. Restoring the duration preserves both protected shots.">
+</picture>
+
+**21-second walkthrough · Illustrated shots, real CLI results.** Only shot 2 is open for edits. Trimming it from 5 to 4.8 seconds shifts shot 3 from 10–15 to 9.8–14.8 seconds, even though its card is untouched. The scope check exits with code 4. The `accept` command skips compilation and exits with code 6.
+
+<details>
+<summary>Try it yourself: change the steam without moving the cuts</summary>
+
+Run this from the project root. It creates a new `repair-` directory and keeps the original cards intact. The replacement action makes the steam curl right and disperse while rain slides down the glass.
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py repair --analysis docs/rain-coffee/draft.json --shot 2 --action "蒸汽先向右弯，再慢慢散开，玻璃上雨滴下滑"
+```
+
+Replace both occurrences of `repair-XXXX` with the directory name the previous command printed. Pick a fresh output directory for each run.
+
+```bash
+python prompt-reverse-engineer-skill/scripts/prompt_compiler.py accept --before docs/rain-coffee/draft.json --after repair-XXXX/revised.json --feedback repair-XXXX/feedback.json --input-source simulated -o audit-coffee
+```
+
+Check `audit-coffee/evidence.json`. Expect `passed` to be `true`. Only `subject_action` in shot 2 should change. Both `card_unchanged` and `interval_unchanged` should be true for shots 1 and 3. These checks cover cards, timing and prompt compilation. No video is generated.
+
+</details>
 
 ## Check a model upgrade
 
