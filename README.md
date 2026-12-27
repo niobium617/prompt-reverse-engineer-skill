@@ -1,6 +1,6 @@
 # Prompt Reverse Engineer — 多模态 Prompt 逆向工程 Skill
 
-**源码 v3.8.0** · [模型迁移与返修执行证据](docs/2026-12-27-v3.8.0-发布说明.md) · [下载 v3.7.0 完整安装包与校验值](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.7.0) · [安装与验收](#二快速开始) · [发布说明](docs/2026-12-26-v3.7.0-发布说明.md)
+[下载 v3.8.0 完整安装包与校验值](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.8.0) · [安装与验收](#二快速开始) · [发布说明](docs/2026-12-27-v3.8.0-发布说明.md)
 
 > **把任何优秀作品 → 逆向拆解 → 还原为可复用的专业 Prompt**
 >
@@ -126,14 +126,12 @@
 
 #### Codex 首次安装与验收
 
-下方固定下载示例使用已发布的 v3.7.0。要试用 v3.8.0 的 `migrate` 和 `accept`，请在本分支仓库根目录运行对应的 Python 命令，或使用从该版本提交构建的完整安装包并核对版本。
-
 需要 Python 3.10+ 和支持 `plugin add`、`app-server` 的 Codex CLI。下面的 Windows PowerShell 命令只用 Python 标准库。预检和样例编译不调用生成模型。
 
-1. 从[固定版本发布页](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.7.0)下载同名完整 ZIP 和 `.zip.sha256` 到空目录，在该目录打开 PowerShell。先核实仓库所有者、版本和 Release 正文里的 SHA-256。不要用 GitHub 自动生成的 Source code 包配这份校验值。哈希匹配只证明字节一致，仍需信任来源并审查代码。
+1. 从[固定版本发布页](https://github.com/niobium617/prompt-reverse-engineer-skill/releases/tag/v3.8.0)下载同名完整 ZIP 和 `.zip.sha256` 到空目录，在该目录打开 PowerShell。先核实仓库所有者、版本和 Release 正文里的 SHA-256。不要用 GitHub 自动生成的 Source code 包配这份校验值。哈希匹配只证明字节一致，仍需信任来源并审查代码。
 
 ```powershell
-$zip = 'prompt-reverse-engineer-v3.7.0.zip'
+$zip = 'prompt-reverse-engineer-v3.8.0.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ($expected -notmatch '^[0-9a-f]{64}$' -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'SHA-256 校验失败，停止安装' }
 $expected
@@ -143,7 +141,7 @@ $expected
 
 ```powershell
 Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
-Set-Location prompt-reverse-engineer-v3.7.0
+Set-Location prompt-reverse-engineer-v3.8.0
 Get-Content SOURCE.json
 ```
 
@@ -163,7 +161,7 @@ codex plugin list
 python -B tools/check_codex.py
 ```
 
-应显示 `installed, enabled` 和 `3.7.0`。验收脚本通过 Codex 的 `skills/list` 确认已启用的技能和缓存位置，再从缓存解析随包的 ComfyUI 样例、自动加载 LibTV 映射并编译电动牙刷文案。预期看到 `loaded=true mapping_loaded=true nodes=1/7/3` 和 `compile OK gpt4_claude replicate`。这是安装自检，未测试真人独立上手或实际成片。新会话使用与安装时相同的配置目录。
+应显示 `installed, enabled` 和 `3.8.0`。验收脚本通过 Codex 的 `skills/list` 确认已启用的技能和缓存位置，再从缓存解析随包的 ComfyUI 样例、自动加载 LibTV 映射并编译电动牙刷文案。预期看到 `loaded=true mapping_loaded=true nodes=1/7/3` 和 `compile OK gpt4_claude replicate`。这是安装自检，未测试真人独立上手或实际成片。新会话使用与安装时相同的配置目录。
 
 **升级与回滚**　每个版本解压到独立目录。若旧配置指向其他版本，先备份 config.toml，仅修改 `[marketplaces.aps-local]` 下的 source 为新版目录的 `platform-adapters/codex` 绝对路径，保留原有引号，再执行第 4 步。同目录更新技能副本时，先备份改动，第二条命令追加 `--force`。回滚时恢复原有市场路径和备份，重新添加旧版并核对版本。若首次安装后希望移除，在相同配置下执行 `codex plugin remove prompt-reverse-engineer@aps-local` 并检查本地市场配置。
 
