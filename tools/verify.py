@@ -2971,6 +2971,131 @@ def main():
             assert data["scope_ok"] == (expected == 0)
         return data
 
+    def repair_brief():
+        feedback = TMP / "brief-feedback.json"
+        feedback.write_text('{"failed_shots":[2]}', encoding="utf-8")
+        output = TMP / "brief-report.json"
+        def check_brief(after, code):
+            cmd = compiler + ["diff", "--before", coffee, "--after", after, "--feedback", feedback]
+            rc, out, err = run(cmd + ["--brief", "-o", output])
+            assert rc == code and not err, (rc, decode(err))
+            base, raw, _ = run(cmd)
+            assert base == code and json.loads(raw) == json.loads(output.read_bytes())
+            assert len(out) < 8192
+            return decode(out)
+
+        early = coffee_timing("brief-early", [5, 4.8, 5])
+        text = check_brief(early, 4)
+        assert "第 2 镜的时长" in text and "时间变化共 2 镜" in text
+        assert "第 3 镜卡片未改，整体提前 0.2 秒" in text
+        assert "14.8 秒，应为 15 秒" in text and "把第 2 镜恢复为 5 秒" in text
+        assert "整体延后 0.2 秒" in check_brief(coffee_timing("brief-late", [5, 5.2, 5]), 4)
+        assert "尚未完成" in check_brief(coffee, 4)
+        fixed = coffee_case("brief-fixed", lambda s: s["shots"][1].update(subject_action="蒸汽弯向右侧"))
+        text = check_brief(fixed, 0)
+        assert "范围通过" in text and "第 2 镜的画面动作" in text
+        assert "时间变化 0 镜" in text and "总长 15 秒" in text and "提前" not in text
+        feedback.write_text('{"failed_shots":[1,3]}', encoding="utf-8")
+        balanced = check_brief(coffee_timing("brief-balanced", [4.8, 5, 5.2]), 4)
+        assert "第 2 镜卡片未改" in balanced and "第 1、3 镜的时长" in balanced
+        assert "第 2 镜超出返修范围" in balanced and "总长 15 秒" in balanced
+        image = FIXTURES / "semantic_shot_reverse_image.json"
+        rc, out, _ = run(compiler + ["diff", "--before", image, "--after", image, "--brief"])
+        assert rc == 0 and "未判定" in decode(out) and "时间变化" not in decode(out)
+        return True, "直接编辑、被动平移和修正分开提示，保留 JSON 与退出码"
+
+    def repair_once():
+        working = TMP / "动作返修"
+        working.mkdir()
+        draft = working / "draft.json"
+        draft.write_bytes(coffee.read_bytes())
+        action = "杯沿蒸汽先向右弯，再慢慢散开，玻璃上雨滴下滑"
+        cmd = compiler + ["repair", "--shot", "2", "--action"]
+
+        def execute(command, expected):
+            p = subprocess.run(command, cwd=working, capture_output=True, timeout=30)
+            assert p.returncode == expected, (p.returncode, decode(p.stderr))
+
+        original = json.loads(coffee.read_bytes())
+        old = original["semantic_analysis"]["shots"][1]["subject_action"]
+        for bad, rc in (("", 4), (old, 4), ("rm -rf /", 5)):
+            execute(cmd + [bad], rc)
+        assert not list(working.glob("repair-*"))
+        execute(cmd + [action], 0)
+        result, = working.glob("repair-*")
+        assert draft.read_bytes() == coffee.read_bytes()
+        card = json.loads((result / "revised.json").read_bytes())
+        assert card["semantic_analysis"]["shots"][1]["subject_action"] == action
+        card["semantic_analysis"]["shots"][1]["subject_action"] = old
+        assert card == original
+        diff = stdout_json(*run(compiler + ["diff", "--before", draft, "--after", result / "revised.json",
+                                           "--feedback", result / "feedback.json"]))
+        assert diff == json.loads((result / "diff.json").read_bytes()) and diff["scope_ok"]
+        expected = stdout_json(*run(compiler + ["shots", "--analysis", result / "revised.json",
+                                               "--timeline"]))["timeline"]
+        assert expected == json.loads((result / "timeline.json").read_bytes())
+        for prompt in expected["prompts"]:
+            assert (result / (prompt["model"] + ".txt")).read_text(encoding="utf-8") == prompt["text"] + "\n"
+        execute(cmd + [action], 0)
+        assert len(list(working.glob("repair-*"))) == 2
+        return True, "保留原稿、双稿同源、重复不覆盖、空动作及拦截项不交付"
+
+    def mcp_repair():
+        folder = TMP / "MCP 返修"
+        folder.mkdir()
+        (folder / "draft.json").write_bytes(coffee.read_bytes())
+        server = REPO / "platform-adapters/deepseek/repair_mcp.py"
+        action = {"shot": 2, "action": "杯口蒸汽向右弯，雨滴下滑"}
+        requests = [
+            {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"method": "notifications/initialized"}, {"id": 2, "method": "tools/list"},
+        ]
+        for i, args in enumerate([dict(action, path="../other"), dict(action, shot=True),
+                                  dict(action, shot=4), action], 3):
+            requests.append({"id": i, "method": "tools/call",
+                             "params": {"name": "repair_action", "arguments": args}})
+        frames = "".join(json.dumps(dict(r, jsonrpc="2.0")) + "\n" for r in requests)
+        p = subprocess.run([PYTHON, "-I", "-B", "-X", "utf8", server], cwd=folder,
+                           input=frames.encode(), capture_output=True, timeout=30)
+        assert p.returncode == 0, decode(p.stderr)
+        replies = [json.loads(line) for line in p.stdout.splitlines()]
+        assert [r["id"] for r in replies] == list(range(1, 7))
+        assert [t["name"] for t in replies[1]["result"]["tools"]] == ["repair_action"]
+        assert [r["result"]["isError"] for r in replies[2:]] == [True, True, True, False]
+        result, = folder.glob("repair-*")
+        assert json.loads((result / "diff.json").read_bytes())["scope_ok"]
+        return True, "stdio 握手、限定接口、拒绝传路径与非法镜号、单次交付"
+
+    def trial_package():
+        from zipfile import ZipFile
+        package = TMP / "coffee-trial.zip"
+        folder = TMP / "新人 试做"
+        rc, _, err = run([PYTHON, REPO / "tools/pack_rain_coffee.py", "--output", package])
+        assert rc == 0, decode(err)
+        with ZipFile(package) as z:
+            assert "核对返修.cmd" in z.namelist() and "先读我.txt" in z.namelist()
+            z.extractall(folder)
+        def attempt(code):
+            old = set(folder.glob("result-*"))
+            rc, out, err = run([PYTHON, "-I", folder / "check.py"])
+            assert rc == code, (rc, decode(out), decode(err))
+            result, = set(folder.glob("result-*")) - old
+            assert all((result / name).exists() == (code == 0)
+                       for name in ("seedance.txt", "kling.txt", "timeline.json"))
+            report = json.loads((result / "diff.json").read_bytes())
+            return decode(out), report
+        text, report = attempt(4)
+        assert "提前 0.2 秒" in text and report["outside_scope"] == [3]
+        candidate = folder / "repair.json"
+        candidate.write_bytes(coffee.read_bytes())
+        assert "尚未完成" in attempt(4)[0]
+        data = json.loads(coffee.read_bytes())
+        data["semantic_analysis"]["shots"][1]["subject_action"] = "蒸汽向右弯后散开，玻璃上雨滴下滑"
+        candidate.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        text, report = attempt(0)
+        assert "返修范围通过" in text and report["timing_changes"] == []
+        return True, "试用包首次越界、恢复后漏改、仅改动作，结果按轮隔离"
+
     def timing_scope():
         drift = coffee_timing("early", [4.8, 5, 5])
         report = compare_timing(coffee, drift, [1], 4)
@@ -3096,7 +3221,108 @@ def main():
         assert all("private-data" not in p["text"] for p in prompts)
         return True, "IR、逐镜和整片兼容，预检标签不进提示词"
 
+    def migrate(model="seedance", version="2.6", task="text-to-video",
+                platform="runway_dev", **params):
+        path = TMP / "migration.json"
+        path.write_text(json.dumps({"modality": "video", "semantic_analysis": {"total_duration": 15},
+                                    "migration_params": params}), encoding="utf-8")
+        original = path.read_bytes()
+        rc, out, err = run(compiler + ["migrate", "--analysis", path, "--model", model,
+                                       "--version", version, "--task", task, "--platform", platform,
+                                       "--strict"])
+        assert path.read_bytes() == original and rc in (0, 6), err
+        result = json.loads(out)
+        assert result["passed"] == (rc == 0)
+        return {k: [r["field"] for r in rows] for k, rows in result["fields"].items()}
+
+    def evidence_case(name, blocked=False, shifted=False):
+        def setup(s):
+            if blocked:
+                s["sound_plan"] = "rm -rf /"
+        before = coffee_case(name + "_before", setup)
+
+        def revise(s):
+            setup(s)
+            s["shots"][1]["subject_action"] = "蒸汽先向右弯，再慢慢散开，保留玻璃上的雨滴。"
+            if shifted:
+                s["shots"][1]["duration_s"] = 4.8
+        after = coffee_case(name + "_after", revise)
+        feedback = TMP / (name + ".json")
+        feedback.write_text('{"failed_shots":[2]}', encoding="utf8")
+        folder = TMP / name
+        cmd = compiler + ["accept", "--before", before, "--after", after, "--feedback", feedback,
+                          "--input-source", "simulated", "--claim", "success", "-o", folder]
+        rc, out, err = run(cmd)
+        file = folder / "evidence.json"
+        raw = file.read_bytes()
+        assert run(cmd)[0] == 1 and file.read_bytes() == raw
+        report = json.loads(raw)
+        assert report["input_source"] == "simulated" and report["video_generation"] == "not_executed"
+        for item in list(report["inputs"].values()) + list(report["models"].values()) + [
+                step["report"] for step in report["steps"].values() if "report" in step]:
+            assert hashlib.sha256(Path(item["path"]).read_bytes()).hexdigest() == item["sha256"]
+        return rc, report
+
+    def accept_pass():
+        rc, r = evidence_case("accept_ok")
+        assert rc == 0 and r["passed"] and not r["claim_conflict"]
+        assert all(s["exit_code"] == 0 and s["argv"] for s in r["steps"].values())
+        assert [r["models"][m]["version"] for m in ("seedance", "kling")] == ["2.5", "4.0"]
+        assert r["changed_shots"] == [{"shot_no": 2, "fields": ["subject_action"]}]
+        protected = [s for s in r["shots"] if s["protected"]]
+        assert [(s["shot_no"], s["before_s"]) for s in protected] == [(1, ["0", "5"]), (3, ["10", "15"])]
+        assert all(s["card_unchanged"] and s["interval_unchanged"] and
+                   s["before_sha256"] == s["after_sha256"] and s["before_s"] == s["after_s"]
+                   for s in protected)
+        return True, "实际执行、保护镜卡片与区间、文件哈希、拒绝覆盖"
+
+    def accept_failure():
+        rc, r = evidence_case("accept_block", blocked=True)
+        assert rc == 6 and not r["passed"] and r["claim_conflict"] and r["failure"] == "compile_failed"
+        assert r["steps"]["diff"]["exit_code"] == 0
+        assert r["steps"]["shots"]["exit_code"] == 5 and r["steps"]["shots"]["report"]
+        rc, r = evidence_case("accept_shift", shifted=True)
+        assert rc == 6 and not r["passed"] and r["steps"]["diff"]["exit_code"] == 4
+        assert r["steps"]["shots"] == {"source": "not_executed", "exit_code": None}
+        assert r["shots"][2]["card_unchanged"] and not r["shots"][2]["interval_unchanged"]
+        return True, "编译失败且有文件仍拒绝成功声明，时间越界跳过编译"
+
+
+    def migration_conflicts():
+        assert migrate(draft=True, resolution="480p", ratio="9:16", typo=True) == {
+            "reuse": ["task", "duration"], "unsupported": ["draft", "resolution"],
+            "convert": ["ratio"], "unknown": ["typo"]}
+        assert migrate("kling", "4.5", "video-to-video")["unsupported"] == ["task"]
+        assert migrate(task="video-to-video")["reuse"] == ["task", "duration"]
+        assert migrate("kling", "4.5", draft=False, ratio="auto_480p")["convert"] == ["ratio"]
+        assert migrate(draft="true")["unsupported"] == ["draft"]
+        return True, "草稿、输出分辨率、编辑任务与四类字段"
+
+    def migration_scope():
+        for args in (dict(platform="doubao"), dict(platform="runway"), dict(version="2.5"),
+                     dict(task="edit"), dict(model="other")):
+            assert migrate(draft=True, **args)["unknown"] == ["task", "draft", "duration"]
+        assert migrate("kling", "4.5", "image-to-video", ratio="1920:1080")["unsupported"] == ["ratio"]
+        assert migrate("kling", "4.5", "image-to-video", ratio="auto_480p", draft=True)["reuse"] == [
+            "task", "draft", "duration", "ratio"]
+        return True, "未核验入口、版本、任务隔离与图生比例"
+
+    def migration_bounds():
+        for model, version, lo, hi in (("seedance", "2.6", 4, 30), ("kling", "4.5", 3, 45)):
+            for seconds in (lo, hi, "auto"):
+                assert migrate(model, version, duration=seconds, ratio="1080:1920")["reuse"] == [
+                    "task", "duration", "ratio"]
+            for seconds in (lo - 1, hi + 1, True):
+                assert migrate(model, version, duration=seconds)["unsupported"] == ["duration"]
+        return True, "正常生成、auto 和两端时长边界"
+
+
     checks = [
+        ("验收/保护镜头", accept_pass),
+        ("验收/失败声明", accept_failure),
+        ("迁移/冲突", migration_conflicts),
+        ("迁移/隔离", migration_scope),
+        ("迁移/边界", migration_bounds),
         ("口型预检/样例", lip_examples),
         ("口型预检/未知", lip_unknowns),
         ("口型预检/边界", lip_bounds),
@@ -3108,6 +3334,10 @@ def main():
         ("整片/返修范围", shot_diff),
         ("整片/返修时间越界", timing_scope),
         ("整片/返修总时长", timing_totals),
+        ("整片/返修简报", repair_brief),
+        ("整片/新人试做", trial_package),
+        ("整片/单镜动作交付", repair_once),
+        ("整片/MCP 单镜返修", mcp_repair),
         ("单元层/analyze_text", unit_text),
         ("单元层/analyze_image", unit_image),
         ("单元层/analyze_video", unit_video),

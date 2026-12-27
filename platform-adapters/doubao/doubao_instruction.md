@@ -18,6 +18,14 @@
 
 ### 1. 触发条件
 
+**用户要求只改一镜的动作并交付时**，直接读取工作区原稿（默认 `draft.json`），保留该镜其他动作细节，写出替换后的完整动作。若提供 `mcp__aps__repair_action` 且原稿为 `draft.json`，调用一次，参数为整数 `shot` 与完整的 `action`。否则用技能目录中的脚本在当前工作区执行 `python -B -X utf8 <技能目录>/scripts/prompt_compiler.py repair --analysis draft.json --shot 镜号 --action "完整动作"`，按宿主的参数转义规则传递文本。只改指定镜的画面动作，工具自动保留原稿、核对时间并生成双稿。不要让用户手改 JSON 或操作终端。成功后直接说明改动、时间和两个文件位置，不再重新编译，不虚构成片。输入不明确或要求涉及多镜、时长、其他字段时，不要套用此单动作工具。遇到权限或写入错误，立即停止并如实说明交付失败，不请求提权、不调用权限修复工具，不自行生成替代报告。
+
+**核对已有镜头卡时优先走这里。** 直接给出简短结论，跳过生成任务的元信息卡、评分和平台推荐。保留用户原稿，每份待核对的稿件都与同一原稿比较。
+
+- 用技能目录下的 `python -B -X utf8 scripts/prompt_compiler.py diff --before 原稿.json --after 待核对.json --feedback 反馈.json --brief`。只读核对无需写文件。用户要存档时可加 `-o 报告.json`。每稿只运行一次。以完整短答为准，不要为了查询退出码再跑一遍。退出 4 表示该稿未通过或输入有误，继续检查下一稿。
+- 每稿一段，先写通过与否。沿用短答中的中文字段名和数字，保留直接改了哪一镜、时间变化镜数、仅被带动的镜头及偏移秒数、总长和必要的修正。没有反馈时只能描述差异。使用现有 JSON 报告时，逐份数 `timing_changes`，只有 `changed_shots` 表示直接改卡，镜号只在时间变化中出现，说明卡片未改但时间被带动。`outside_scope` 包含越界影响，不能据此推断直接改卡。没有实片就不推测空帧、帧率或观感。
+- DSH 若报 `Win32 5` 或 `grantWrite`，停止重试，不提升权限、不按源码伪造报告。明确告知「编译器未运行」。已有完整报告时标明「依据现有报告」，否则只能标为「手工初查」。提示在 DSH 只读会话重做核对。《雨夜咖啡》试用包可在本机双击「核对返修.cmd」。截断的工具输出不能作为完整报告。只有实际编译成功才交付编译稿。
+
 用户提供了具体内容（粘贴的文本、图片、视频文件路径或 URL），并表达「逆向 / 复刻 / 拆解 / 变成 prompt / 优化 prompt」意图时执行本技能。用户提供**剧本 / 小说 / 文章等叙事文本**并要求「生成对应场景的图片/视频提示词 / 把故事变成画面 / 逐场景出图」时，按第 2 节叙事文本分支执行；用户提供**真实图片或实拍视频**并要求「反推镜头提示词 / 复刻这个运镜 / 拆成分镜」时，按第 2 节实拍镜头分支执行（输出逐镜头卡 + 分镜表，而非整片 Prompt）。用户要求「把 Prompt / 分镜落到 **ComfyUI / Runway / LibTV / UPDream** 里怎么搭 / 怎么填 / 怎么映射」时，读 `platforms/<平台 ID>/` 资料并按第 4 节平台映射格式输出；没有平台资料时只给通用 Prompt。纯闲聊或与内容逆向无关的任务不激活。
 
 用户要求在配音或本地化前排查对口型风险时，优先走口型同步预检。接受本地镜头卡和人工标注，缺少配音时长时仍可出复核清单。
@@ -29,6 +37,10 @@
 **Prompt 优化分支**：若输入为已写好的 Prompt 且用户要求优化/改写/诊断，改走：`prompt_compiler.py optimize`（`--prompt` / `--file` / `--stdin` 三选一）做确定性诊断——自动判定模态与模型语法、逐字段覆盖检查、模糊/重复/冲突检测、模型参数语法检查、六维启发式评分、安全过滤 → Agent 按 `references/prompt_optimize_rules.md` 读问题清单，用**原稿已有事实**改写为 `semantic_analysis`（不编造主体/风格/参数，缺失项留空或标 `unknown:`）→ 再跑 `optimize --file original.txt --analysis optimized.json --auto`（或 `--dims` 人工分）编译目标模型 Prompt 并生成评分对比 → 按第 4 节 Prompt 优化格式输出。用户只要诊断时，停在问题清单与评分，不强行改写。原稿命中黑名单先提示重写；`--sanitize` 只用于诊断展示，不作为交付稿。规则详见 `references/prompt_optimize_rules.md`，契约见 `references/prompt_framework.md` 2.7 节。
 
 **叙事文本分支**：若输入为剧本/小说/文章且用户要求场景化生成，改走：`analyze_scenes.py` 获取场景切分信号 → Agent 通读全文提炼全局基调（summary/characters）并逐场景完成七段与分镜语义分析（契约见 `references/prompt_framework.md` 2.5 节，写入 story JSON）→ `prompt_compiler.py scenes` 编译（每场景图片默认 MJ/SD + 视频默认 Sora 2）→ 逐场景评分 → 按第 4 节场景化格式输出。安全过滤与降级规则与常规流程一致。
+
+**返修验收（可选）**　要求执行证据时，实际运行 `accept --before draft.json --after revised.json --feedback feedback.json --input-source simulated -o audit-01`，按素材来源替换 simulated（模拟）、observed（实测）或 unknown（未知）。目录必须新建。若需核对成功声明，加 `--claim success`。读取 evidence.json，分别报告实际退出码、未执行步骤、推断结论、受保护镜头卡片和时间变化。命令失败或缺证据不得宣称通过。不能据此判定成片质量。
+
+**模型迁移预检**　换版本前按 `references/ir_spec.md` 的迁移约定收集目标入口、模型、版本和任务，执行 `migrate --analysis shots.json --platform runway_dev --model seedance --version 2.6 --task text-to-video --strict`。报告四类字段，未知须复核。不要改写旧模板、自动降级、把规则外推到其他入口或将通过视为已生成。
 
 **口型同步预检（3.7）**　按 `references/prompt_framework.md` 第 2.6.2 节填写视频卡。若用户提供本地视频，先以本地关键帧辅助人工检查，特别复核遮挡和切点前后。无法确认的字段用 null，不依据人脸数推断谁在说话，不用整片时长代替原音或新音时长。执行 `python scripts/prompt_compiler.py preflight --analysis 标注.json --format md`。依次给出可尝试、需人工复核、不支持的镜号，附原因、超出秒数与修改建议。指出模拟值和未知项。无执行环境时按同一规则手工核对并标明来源。只做筛查，不把预检标签写入生成提示词，不上传、不自动提交。只请求预检时到此结束。
 
@@ -156,7 +168,7 @@
 | analyze_video.py | `<input> [--max-seconds 120] [--max-keyframes 24] [-o out.json]` | 镜头切分 + 首/中/末关键帧与变化帧路径 + 变化曲线 + 逐镜运镜轴/色彩/黑边/人脸提示信封 JSON |
 | analyze_scenes.py | `<input> [-o out.json]` | 叙事文本场景切分信号信封 JSON |
 | analyze_workflow.py | `<workflow.json> [-o wf.json]` | ComfyUI API/UI JSON 只读解析（节点/连线/模型/参数/依赖/问题/置信度） |
-| prompt_compiler.py | `all \| compile \| score \| filter \| optimize \| scenes \| shots \| preflight \| diff \| workflow \| ir validate \| validate-templates` 子命令（`--help` 查看参数）；`compile`/`all` 支持 `--kind prompt\|recreate\|edit\|reference_guided\|compose\|anchored_composition\|conversational_refinement\|text_layout\|storyboard\|image_to_video\|first_last_frame\|reference_to_video\|video_edit\|video_extend` | 编译/评分/过滤/优化诊断/逐场景编译/逐镜编译/口型同步预检/IR 校验/模板校验结果 |
+| prompt_compiler.py | `all \| compile \| score \| filter \| optimize \| scenes \| shots \| migrate \| accept \| preflight \| diff \| workflow \| ir validate \| validate-templates` 子命令（`--help` 查看参数）；`compile`/`all` 支持 `--kind prompt\|recreate\|edit\|reference_guided\|compose\|anchored_composition\|conversational_refinement\|text_layout\|storyboard\|image_to_video\|first_last_frame\|reference_to_video\|video_edit\|video_extend` | 编译/评分/过滤/优化诊断/逐场景编译/逐镜编译/口型同步预检/IR 校验/模板校验结果 |
 
 场景化编译：`python <技能目录>/scripts/prompt_compiler.py scenes --analysis story.json [--image-models mj,sd] [--video-models sora] [--dims dims.json | --auto] [--format md]`，story JSON 契约见 `references/prompt_framework.md` 2.5 节；`--dims` 为逐场景评分 `[{scene_no, dims: [{key, score, note}]}]`。`--format md` 输出场景总览表 + Prompt 卡片 + 评分表。
 
@@ -168,7 +180,7 @@
 
 局部返修时先保留原卡，复制后仅修改失败镜头。将盲评失败镜号写为 `{"failed_shots":[2]}`，再运行 `prompt_compiler.py diff --before 原卡.json --after 返修.json --feedback 反馈.json`。两版须同模态、镜号对应且数量一致。视频返修还会按秒累加两版时间轴。反馈范围外的镜头必须保持原起止时间，两版的逐镜时长之和都须严格等于各自声明的总时长。若只改动作，请保留原时长。多镜调整须在允许范围内补足时长，不能挪动中间未获准的镜头。全局变化、越界、漏改或总时长不符均返回 4。
 
-报告中 `unchanged_cards` 只说明卡片字段相同。`timing_changes` 列出移动前后的起止秒数及差值，负值表示提前。`outside_scope` 同时包含字段越界和时间越界。`duration_mismatches` 标明原卡或返修卡的总时长问题。被前镜带着移动的镜头仍需实际返修。程序按字段计数，数组按一个字段计。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
+报告中 `unchanged_cards` 只说明卡片字段相同。`timing_changes` 列出移动前后的起止秒数及差值，负值表示提前。`outside_scope` 同时包含字段越界和时间越界。`duration_mismatches` 标明原卡或返修卡的总时长问题。若前镜调整导致未指定镜头平移，优先修正前镜时长。被动平移不能算作完成该镜的返修。程序按字段计数，数组按一个字段计。仅改备注和证据不算修复。省略反馈可只看差异。通过后重编并复核画面，范围通过不能证明成片已改善。
 
 逐镜编译：`python <技能目录>/scripts/prompt_compiler.py shots --analysis shots.json [--models sora,runway,veo,seedance|mj,sd,...] [--dims dims.json | --auto] [--sanitize] [--format md]`（未指定时按模态取默认：视频四款 / 图片六款），shots JSON 契约见 `references/prompt_framework.md` 2.6 节，`--dims` 为逐镜评分 `[{shot_no, dims: [{key, score, note}]}]`。`--format md` 输出分镜总表 + 复用计划（声明 `reuse_mode` 时）+ 镜头卡 + 逐镜 Prompt + 评分 + 审查清单（6/9 项）；安全阻断（退出码 5）时加 `--sanitize` 改输出净化稿。
 

@@ -225,3 +225,16 @@ python prompt-reverse-engineer-skill/scripts/prompt_compiler.py workflow \
 - 新增/修改字段：先改本文件，再改校验实现，最后补 `tools/verify.py` 断言与 `config/*.json`。
 - 删除字段：至少保留一个版本的兼容读取，并在 `docs/DEVLOG.md` 写明迁移方式。
 - 任何改动导致旧 fixtures 或旧模板输出不再逐字节一致，视为破坏性变更，须升级 `ir_version` 主版本。
+
+## 模型迁移预检
+
+`migrate` 使用 video 分析信封，复用 IR v1 校验。入口 `runway_dev` 仅指 Runway Dev API。规则来自 [输入限制](https://docs.dev.runwayml.com/assets/inputs/) 和 [更新日志](https://docs.dev.runwayml.com/changelog/)，保存在 `assets/migration.json`。生成注册表时通过模型和平台 ID 校验关联，再写入能力注册表的 migration 节。模板版本与预检目标独立。
+
+| 模型与版本 | 可检查任务 | 时长 | 输出 |
+|---|---|---|---|
+| seedance 2.6 | text-to-video、image-to-video、video-to-video | 4–30 整秒或 auto | 720p、1080p、4K，无草稿 |
+| kling 4.5 | text-to-video、image-to-video | 3–45 整秒或 auto | 1080p 或 480p 预览，图生仅 auto_1080p、auto_480p |
+
+- 在顶层可选对象 `migration_params` 填待检查的目标参数，按键优先于原卡。未指定时从 semantic_analysis 继承 total_duration → duration、aspect_ratio → ratio、resolution、draft、source_video。task_type 用于提示任务意图变化。其他创作字段和镜头内容不参与参数检查。请显式列出其余待迁移参数，避免填入密钥或私有链接，报告会回显值。
+- duration 用整数或字符串 auto，draft 用布尔值。resolution 指输出清晰度。画幅 9:16 仍需确定像素规格。例：原卡 15 秒、9:16，目标参数 `{"ratio":"1080:1920"}`，无其他限制时两种文生任务均可通过。source_video 需人工确认输入角色，预检不读取视频。
+- JSON 的 fields 下分 reuse（可沿用）、convert（需要转换）、unsupported（不支持）、unknown（未知）。任务未通过时其他字段未评估，归为未知。未知版本、其他入口（包括 runway 和 doubao）不回退。passed 只说明所列项目全部可沿用。未核验素材、请求必填项、费用或实际效果。

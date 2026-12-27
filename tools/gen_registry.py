@@ -273,7 +273,13 @@ def build_registries(models, platforms):
             "last_verified": item.get("version_verified"),
         })
 
+    migration = read_json(SKILL / "assets/migration.json", "迁移规则")
+    if migration["platform"] not in {p["platform"] for p in platforms}:
+        fail("迁移规则引用了未注册的平台")
+    if set(migration["models"]) - {m["id"] for m in models}:
+        fail("迁移规则引用了未注册的模型")
     capability_registry = {
+        "migration": migration,
         "schema_version": SCHEMA_VERSION,
         "generated_by": GENERATOR,
         "capability_levels": CAPABILITY_LEVELS,

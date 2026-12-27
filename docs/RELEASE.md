@@ -7,7 +7,7 @@
 
 - [ ] `VERSION` 递增（语义化版本；当前值见 `VERSION`）
 - [ ] `plugin.json` 的 `version` 同步
-- [ ] `python tools/verify.py` 全绿（当前 94 项，无网络、无 API）
+- [ ] `python tools/verify.py` 全绿（当前 103 项，无网络、无 API）
 - [ ] `python tools/benchmarks.py --check` 结构层 14 / 14 通过，语义层输出 `[MANUAL]`（当前 14 例）
 - [ ] `python tools/benchmarks.py --suite image --check` 单套件可独立执行
 - [ ] `python tools/gen_examples.py --check` 四模态 + Muse / Seedance / 镜头反推 / 镜头复用 / Prompt 优化示例逐字节一致
@@ -38,6 +38,7 @@
 
 | 版本 | 日期 | 要点 |
 |---|---|---|
+| [v3.8.0](2026-12-27-v3.8.0-发布说明.md) | 2026-12-27 | 模型迁移预检、单镜动作返修、执行证据与保护镜头时间核对。 |
 | [v3.7.0](2026-12-26-v3.7.0-发布说明.md) | 2026-12-26 | 固定提交安装包与 Codex 自检。 口型同步离线预检、逐镜风险与时间差、严格模式、三镜样例和 5 组新检查。 |
 | v3.6.0（并入 3.7.0） | 2026-12-14 | Seedance / Kling 整片时间轴、空字段清理、镜头卡差异与反馈范围校验。 |
 | v3.5.0 | 2026-11-28 | 新增 UPDream（哔哩哔哩）创作平台 L2 适配：项目/画布节点/生成参数五件套、官方 CLI 只作人工参考不调用、网页字段与项目文件格式标未核验；基准新增 `platform-comfy-to-updream`，共 14 例（平台 3）；注册表 4 平台；83 项断言 |
