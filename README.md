@@ -595,6 +595,8 @@ L3 编译器 → Agent：     {prompts[], score_report{}, filter{blocked, matche
 
 ## 五、离线验证
 
+**[参考镜头检索实验](benchmarks/shot_retrieval/README.md)** · 第十轮在 96 条新素材查询中，正例命中从 32/50 提高到 35/50，反例误报从 18/46 降到 13/46。可用 `python tools/shot_retrieval.py` 离线复核。镜像计数和缺框方向仍需人工确认，实验没有接入默认检索流程。
+
 ```bash
 python tools/verify.py
 python tools/verify.py --filter 基准

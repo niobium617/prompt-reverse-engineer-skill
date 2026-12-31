@@ -2877,8 +2877,10 @@ def main():
                             "--suite", "shot_reuse", "--check"])
         assert rc == 0 and decode(out).count("[PASS]") == 3, \
             "镜头复用套件结构层未通过 3 例"
-        return True, ("14 例结构层全部通过；语义层标记为人工评分；"
-                      "图片 3 例与镜头复用 3 例套件通过")
+        rc, out, err = run([PYTHON, REPO / "tools" / "shot_retrieval.py"])
+        assert rc == 0, f"参考镜头检索复核失败：{decode(out)}{decode(err)}"
+        return True, ("14 例结构层全部通过，语义层标记为人工评分，"
+                      "图片与镜头复用套件各 3 例通过，参考镜头检索复核通过")
 
     coffee = REPO / "docs/rain-coffee/draft.json"
     compiler = [PYTHON, SCRIPTS / "prompt_compiler.py"]
