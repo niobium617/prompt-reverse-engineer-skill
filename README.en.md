@@ -73,4 +73,6 @@ The sample has 11 nodes. Expect 1 compatible, 7 degraded and 3 incompatible. The
 
 ## More examples
 
+[Reference shot retrieval study (Chinese)](benchmarks/shot_retrieval/README.md) · Run `python tools/shot_retrieval.py` to rescore frozen candidates offline. Round 10 found a matching frame for 35 of 50 positive queries and returned false matches for 13 of 46 negative queries. This benchmark runs separately from the installed skill.
+
 [Image to prompt](prompt-reverse-engineer-skill/assets/examples/image_example/output.md) · [Script to storyboard](prompt-reverse-engineer-skill/assets/examples/story_example/output.md) · [Prompt review](prompt-reverse-engineer-skill/assets/examples/optimize_example/output.md) · [Lip-sync preflight](prompt-reverse-engineer-skill/assets/examples/lipsync_example/output.md) · [Installation guide in Chinese](README.md#二快速开始)
